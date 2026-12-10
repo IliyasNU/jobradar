@@ -1,0 +1,15 @@
+{
+  "headhunter_enabled": true,
+  "telegram_channels": [
+    "workitkz", "ml_jobs_kz", "devkz_jobs", "it_jobs_kz",
+    "remote_job_it_geeklink", "python_django_job"
+  ],
+  "company_boards": [],
+  "linkedin_search_enabled": false,
+  "linkedin_queries": [
+    "junior Python backend Kazakhstan",
+    "software engineering intern Kazakhstan",
+    "Python developer Astana",
+    "AI engineering intern Kazakhstan"
+  ]
+}

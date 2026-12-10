@@ -1,0 +1,190 @@
+import re
+from dataclasses import dataclass
+
+from jobradar.config import Settings
+from jobradar.schemas import NormalizedVacancy
+from jobradar.search import SearchConfig
+
+SKILLS = {
+    "Python": r"\bpython\b|питон",
+    "FastAPI": r"\bfastapi\b",
+    "PostgreSQL": r"\bpostgres(?:ql)?\b",
+    "SQLAlchemy": r"\bsqlalchemy\b",
+    "Docker": r"\bdocker\b",
+    "REST API": r"\brest(?:ful)?\b",
+    "Git": r"\bgit(?:hub|lab)?\b",
+    "CI/CD": r"\bci\s*[/&]\s*cd\b",
+}
+SENIOR = (
+    r"\b(senior|sr\.?|staff|principal|lead|architect|engineering manager|teamlead)\b|"
+    r"старш|ведущ|руководител|архитектор|тимлид"
+)
+JUNIOR = (
+    r"\b(junior|jr|intern|internship|trainee|graduate|entry.level)\b|"
+    r"стаж[её]р|стажиров|младш|начинающ"
+)
+BACKEND = r"\bback[ -]?end\b|бэкенд|бекенд|серверн"
+ENGINEER = r"\b(developer|engineer|programmer|software|full.?stack)\b|разработ|программист|инженер"
+REMOTE = r"remote|удал[её]н|дистанцион"
+
+
+@dataclass(frozen=True)
+class Match:
+    score: int
+    reason: str
+    eligible: bool
+    skills: tuple[str, ...] = ()
+
+
+def has(pattern: str, text: str) -> bool:
+    return bool(re.search(pattern, text, re.I))
+
+
+def required_three_plus(text: str) -> bool:
+    # Only explicit experience requirements, not a product's age or team size.
+    text = re.sub(r"\b([0-2])\s*(?:[-–]|to)\s*\d+", r"\1", text, flags=re.I)
+    patterns = [
+        r"(?:experience|опыт)[^.;\n\d]{0,60}"
+        r"(?:[3-9]|\d{2,})\s*(?:\+|[-–]\s*\d+)?\s*(?:years?|лет|года?)",
+        r"(?<![\d–\-])\b(?:[3-9]|\d{2,})\s*\+?\s*years?\s+(?:of\s+)?"
+        r"(?:commercial\s+|professional\s+)?experience",
+        r"(?:от|минимум|не менее|at least|minimum)\s*(?:[3-9]|\d{2,})\s*(?:years?|лет|года?)",
+    ]
+    return any(has(p, text) for p in patterns)
+
+
+def location_score(v: NormalizedVacancy) -> tuple[float, str] | None:
+    description = v.description or ""
+    location = (v.location or "").lower()
+    text = f"{location} {description}"
+    restricted = (
+        r"\b(?:us|usa|united states|uk|eu|europe|canada|russia|росси[яи]|сша|ес|великобритани[яи])"
+        r"[ -]?(?:only|based|residents? only|только)\b|"
+        r"(?:only|must (?:be |reside |live )?(?:based |located )?in|только|проживани[ея] в)"
+        r"\s+(?:the\s+)?"
+        r"(?:us\b|usa\b|united states|uk\b|eu\b|europe|canada|russia|росси|сша|ес\b)|"
+        r"(?:right to work|work authori[sz]ation|гражданство)[^.;]{0,35}"
+        r"(?:united states|usa\b|eu\b|uk\b|росси|сша)"
+    )
+    if has(restricted, text):
+        return None
+    kz = v.country == "Kazakhstan" or has(r"казахстан|kazakhstan", location)
+    remote = has(REMOTE, f"{v.employment_format or ''} {v.title} {description}")
+    explicit_kz = has(
+        r"(?:worldwide|anywhere in the world|из любой страны|по всему миру)|"
+        r"(?:remote|удал[её]н)[^.;]{0,60}(?:kazakhstan|казахстан)|"
+        r"(?:kazakhstan|казахстан)[^.;]{0,60}(?:remote|удал[её]н)",
+        text,
+    )
+    if remote and (kz or explicit_kz):
+        return 1.0, "удалённая работа с доступностью для Казахстана"
+    if kz:
+        if has(r"астана|astana|нур.султан", location):
+            return 1.0, "Астана"
+        if has(r"алмат|almat", location):
+            return 0.85, "Алматы"
+        return 0.7, "Казахстан"
+    if has(r"астана|astana|нур.султан|алматы|almaty", location):
+        return (1.0 if has(r"астана|astana|нур.султан", location) else 0.85), location
+    return None  # Bare 'remote' never proves Kazakhstan eligibility.
+
+
+class Matcher:
+    def __init__(self, settings: Settings, search: SearchConfig):
+        self.settings, self.weights = settings, search.weights
+
+    def evaluate(self, v: NormalizedVacancy) -> Match:
+        title, description = v.title.lower(), (v.description or "").lower()
+        text = f"{title} {description} {' '.join(v.skills)}"
+
+        def reject(reason: str) -> Match:
+            return Match(0, reason, False)
+
+        if not v.is_active:
+            return reject("Вакансия закрыта")
+        if has(SENIOR, title):
+            return reject("Требуется старший специалист")
+        if has(r"\bmiddle\b|мид[дл]|средний уровень", title) and not has(JUNIOR, description):
+            return reject("Middle без явной доступности для начинающих")
+        experience = v.experience_requirement or ""
+        if required_three_plus(f"опыт {experience}"):
+            return reject("Опыт от трёх лет")
+        # Ignore optional clauses; keep mandatory requirements in other clauses.
+        required = " ".join(
+            part
+            for part in re.split(r"[.;,\n]|\bbut\b", description)
+            if not has(
+                r"nice.to.have|preferred|желательно|будет плюсом|не (?:требуется|обязател)", part
+            )
+        )
+        if required_three_plus(required):
+            return reject("Явное требование опыта от трёх лет")
+        if has(r"\b(sales|recruiter|account manager|designer)\b|продаж|рекрутер|дизайнер", title):
+            return reject("Не целевая инженерная роль")
+        geo = location_score(v)
+        if geo is None:
+            return reject("Не подтверждена доступность для Казахстана")
+        python = has(SKILLS["Python"], text)
+        backend = has(BACKEND, title)
+        intern = has(r"\bintern|стаж[её]р|стажиров", title)
+        junior = has(JUNIOR, title)
+        engineering = has(ENGINEER, title) or backend
+        ai = has(
+            r"\b(ai|ml|machine learning|data engineer|platform engineer)\b|"
+            r"машинн.*обуч|инженер данных",
+            title,
+        )
+        if not engineering or not (python or backend or (junior and has(r"software", title))):
+            return reject("Недостаточное пересечение с Python/backend")
+        if has(
+            r"\b(java|golang|go|php|ruby|kotlin|rust|javascript|node\.?js)\b|c\+\+|\.net|c#",
+            title,
+        ) and not has(SKILLS["Python"], title):
+            return reject("Другая основная технология")
+        if has(r"front.?end|\bqa\b|tester|devops|тестиров|системный администратор", title):
+            if not backend and not has(r"full.?stack", title):
+                return reject("Не целевая backend/инженерная специализация")
+        # A junior title with explicitly senior responsibilities is still unsuitable.
+        if has(r"(?:seeking|looking for|ищем|требуется)[^.;]{0,25}(?:" + SENIOR + ")", required):
+            return reject("Описание требует старшего специалиста")
+        role = 1.0 if python and backend else 0.92 if backend and junior else 0.85
+        if ai:
+            role = 0.8 if junior or intern else 0.65
+        elif has(r"full.?stack", title):
+            role = 0.9
+        found = tuple(name for name, pattern in SKILLS.items() if has(pattern, text))
+        # Skills in title / explicit key_skills have stronger evidence than incidental prose.
+        strong = f"{title} {' '.join(v.skills)}"
+        stack_units = sum(1.0 if has(SKILLS[s], strong) else 0.5 for s in found)
+        stack = min(1.0, stack_units / 5)
+        exp = 1.0 if junior or intern or has(r"нет опыта|no experience", experience) else 0.45
+        if has(r"1.*3|1.*2|one.*two", experience) and not (junior or intern):
+            exp = 0.4
+        other = min(
+            1.0,
+            (0.5 if len(description) >= 150 else 0)
+            + (
+                0.5 if has(r"mentор|mentor|наставник|стажиров|intern|разработ|develop", text) else 0
+            ),
+        )
+        components = {
+            "role": role,
+            "stack": stack,
+            "experience": exp,
+            "location": geo[0],
+            "other": other,
+        }
+        score = max(0, min(100, round(sum(self.weights[k] * v for k, v in components.items()))))
+        if (
+            self.settings.salary_minimum is not None
+            and v.salary_currency == self.settings.salary_currency
+        ):
+            top = v.salary_to if v.salary_to is not None else v.salary_from
+            if top is not None and top < self.settings.salary_minimum:
+                return reject("Указанная зарплата ниже настроенного порога")
+        reason = f"Инженерная роль; {geo[1]}; "
+        reason += "стек: " + (", ".join(found) if found else "частичное backend-пересечение")
+        reason += "; начинающий уровень" if junior or intern else "; опыт требует проверки"
+        if not description:
+            reason += "; описание отсутствует"
+        return Match(score, reason, True, found)
