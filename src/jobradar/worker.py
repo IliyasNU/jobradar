@@ -146,7 +146,9 @@ async def run() -> None:
             ):
                 raise RuntimeError("Another JobRadar worker is already running")
             await guard.commit()
-            sender = TelegramSender(bot, settings.admin_telegram_id)
+            sender = TelegramSender(
+                bot, settings.admin_telegram_id, resources.repo, settings.timezone
+            )
             notifications = NotificationService(
                 resources.repo,
                 resources.collector,

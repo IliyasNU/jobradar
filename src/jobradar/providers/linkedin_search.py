@@ -101,6 +101,7 @@ class LinkedInSearchProvider:
         self.queries = list(dict.fromkeys(q.strip() for q in queries))
         self.cooldown_store, self.max_pages, self.sleep = cooldown_store, max_pages, sleep
         self.retry_at: datetime | None = None
+        self.skipped_until: datetime | None = None
         self.budget = budget
 
     async def _check_cooldown(self) -> None:
@@ -236,7 +237,9 @@ class LinkedInSearchProvider:
         if self.budget is None:
             raise ProviderError("Brave Search persistent request budget is not configured")
         await self._check_cooldown()
-        if await self.budget.claim_collection():
+        # Diagnostics only: a run inside the 24-hour schedule is "not due", not a success.
+        self.skipped_until = await self.budget.claim_collection()
+        if self.skipped_until:
             return
         seen: set[str] = set()
         for query in self.queries:

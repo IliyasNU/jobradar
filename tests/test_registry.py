@@ -1,5 +1,6 @@
+import asyncio
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from jobradar.collection import Collector
 from jobradar.matching import Match
 from jobradar.models import Vacancy, utcnow
-from jobradar.providers.hh import ProviderError
+from jobradar.providers.hh import ProviderCooldown, ProviderError
 from jobradar.providers.registry import ProviderRegistry
 from jobradar.search import SearchConfig
 from jobradar.sources import CompanyBoard, SourcesConfig, channel_name
@@ -21,6 +22,7 @@ class FakeRepository:
         self.saved = {}
         self.upsert = AsyncMock()
         self.deactivate = AsyncMock()
+        self.deactivate_missing = AsyncMock(return_value=0)
 
     async def setting(self, key, default=None):
         return self.saved.get(key, default)
@@ -377,7 +379,7 @@ async def test_collector_records_partial_success_and_retains_available_source(
         "lever:example": FakeProvider([available]),
     }
     result = await Collector(rig.repo, value, rig.matcher).run()
-    assert result == {"status": "partial", "collected": 1, "stored": 1}
+    assert result == {"status": "partial", "collected": 1, "stored": 1, "new_matching": 1}
     assert (await rig.repo.collection_history())[0]["status"] == "partial"
     assert await rig.repo.setting("last_successful_collection")
     assert (await rig.repo.random()).source == "lever:example"
@@ -398,3 +400,233 @@ async def test_refresh_disclosing_old_original_publication_prevents_delivery(rig
     )
     assert await rig.notifications.dispatch() == 0
     rig.sender.send.assert_not_awaited()
+
+
+class SnapshotProvider(FakeProvider):
+    complete_snapshot = True
+
+    def __init__(self, rows=(), error=None, truncated=False):
+        super().__init__(rows, error)
+        self.truncated = truncated
+
+
+class SlowProvider(FakeProvider):
+    async def collect(self):
+        for row in self.rows:
+            yield row
+        await asyncio.sleep(10)
+        yield self.rows[0]
+
+
+def boards(*names, interval=3):
+    return {
+        "headhunter_enabled": False,
+        "company_boards": [
+            {"kind": "greenhouse", "board": name, "company": name, "interval_hours": interval}
+            for name in names
+        ],
+    }
+
+
+async def test_sources_follow_their_interval_and_force_ignores_it(settings, vacancy, tmp_path):
+    value = registry(settings, tmp_path, boards("one"))
+    row = vacancy.model_copy(update={"source": "greenhouse:one"})
+    value.providers = {"greenhouse:one": FakeProvider([row])}
+    assert len([r async for r in value.collect()]) == 1
+    health = (await value.health())["greenhouse:one"]
+    assert health["status"] == "ok" and health["collected"] == 1 and health["fetched"] == 1
+    assert health["consecutive_failures"] == 0 and health["last_success_at"]
+    next_at = datetime.fromisoformat(health["next_attempt_at"])
+    assert timedelta(hours=2, minutes=59) < next_at - utcnow() <= timedelta(hours=3)
+    # Not due: skipped without a request and without failing the run.
+    assert [r async for r in value.collect()] == []
+    assert "greenhouse:one" not in value.last_results
+    assert len([r async for r in value.collect(force=True)]) == 1
+
+
+def quick_timeout(value, seconds):
+    # Bypass validation (minimum 30 s) to exercise the real asyncio deadline quickly.
+    return value.settings.model_construct(
+        **{**value.settings.__dict__, "source_timeout_seconds": seconds}
+    )
+
+
+async def test_slow_source_times_out_without_stopping_others(settings, vacancy, tmp_path):
+    value = registry(settings, tmp_path, boards("slow", "fast"))
+    value.settings = quick_timeout(value, 0.05)
+    slow = vacancy.model_copy(update={"source": "greenhouse:slow", "external_id": "s"})
+    fast = vacancy.model_copy(update={"source": "greenhouse:fast", "external_id": "f"})
+    value.providers = {
+        "greenhouse:slow": SlowProvider([slow]),
+        "greenhouse:fast": FakeProvider([fast]),
+    }
+    started = asyncio.get_running_loop().time()
+    rows = [r.external_id async for r in value.collect()]
+    assert asyncio.get_running_loop().time() - started < 5
+    assert rows == ["s", "f"]
+    assert value.last_results["greenhouse:slow"]["status"] == "failed"
+    assert "time limit" in value.last_results["greenhouse:slow"]["detail"]
+    assert value.last_results["greenhouse:fast"]["status"] == "ok"
+
+
+async def test_storage_time_does_not_count_against_source_budget(settings, vacancy, tmp_path):
+    value = registry(settings, tmp_path, boards("one"))
+    value.settings = quick_timeout(value, 0.2)
+    rows = [vacancy.model_copy(update={"external_id": str(i)}) for i in range(3)]
+    value.providers = {"greenhouse:one": FakeProvider(rows)}
+    async for _ in value.collect():
+        await asyncio.sleep(0.1)  # Slow consumer (database writes), fast provider.
+    assert value.last_results["greenhouse:one"]["status"] == "ok"
+
+
+async def test_real_timeout_bounds_provider_time(settings, vacancy, tmp_path):
+    value = registry(settings, tmp_path, boards("slow"))
+    value.settings = quick_timeout(value, 0.05)
+    row = vacancy.model_copy(update={"source": "greenhouse:slow"})
+    value.providers = {"greenhouse:slow": SlowProvider([row])}
+    with pytest.raises(ProviderError, match="No configured"):
+        _ = [r async for r in value.collect()]
+    assert "time limit" in value.last_results["greenhouse:slow"]["detail"]
+
+
+async def test_repeated_failures_back_off_and_cooldown_sets_next_attempt(settings, tmp_path):
+    value = registry(settings, tmp_path, boards("down", interval=2))
+    value.providers = {"greenhouse:down": FakeProvider(error=ProviderError("Company API HTTP 403"))}
+    with pytest.raises(ProviderError):
+        _ = [r async for r in value.collect()]
+    first = (await value.health())["greenhouse:down"]
+    assert first["status"] == "failed" and first["consecutive_failures"] == 1
+    assert first["next_attempt_at"] is None  # One failure: retry on the next run.
+    assert first["last_error"] == "Company API HTTP 403"
+    with pytest.raises(ProviderError):
+        _ = [r async for r in value.collect()]
+    second = (await value.health())["greenhouse:down"]
+    assert second["consecutive_failures"] == 2
+    assert datetime.fromisoformat(second["next_attempt_at"]) > utcnow() + timedelta(hours=1)
+    # Still backing off: not attempted, so the run is not a failure.
+    assert [r async for r in value.collect()] == []
+
+    retry_at = utcnow() + timedelta(hours=5)
+    value.providers = {"greenhouse:down": FakeProvider(error=ProviderCooldown(retry_at))}
+    with pytest.raises(ProviderError):
+        _ = [r async for r in value.collect(force=True)]
+    cooled = (await value.health())["greenhouse:down"]
+    assert cooled["status"] == "cooldown"
+    assert cooled["next_attempt_at"] == retry_at.isoformat()
+
+
+async def test_complete_snapshot_closes_missing_postings_only_when_untruncated(
+    settings, vacancy, tmp_path
+):
+    value = registry(settings, tmp_path, boards("full", "part"))
+    full = vacancy.model_copy(update={"source": "greenhouse:full", "external_id": "1"})
+    old = vacancy.model_copy(
+        update={
+            "source": "greenhouse:full",
+            "external_id": "2",
+            "published_at": utcnow() - timedelta(days=30),
+        }
+    )
+    part = vacancy.model_copy(update={"source": "greenhouse:part", "external_id": "3"})
+    value.providers = {
+        "greenhouse:full": SnapshotProvider([full, old]),
+        "greenhouse:part": SnapshotProvider([part], truncated=True),
+    }
+    rows = [r.external_id async for r in value.collect()]
+    assert rows == ["1", "3"]  # Old postings are not stored but remain "seen".
+    value.repo.deactivate_missing.assert_awaited_once_with("greenhouse:full", {"1", "2"})
+
+
+async def test_linkedin_not_due_is_reported_from_budget(settings, tmp_path):
+    value = registry(settings, tmp_path, {"headhunter_enabled": False})
+    skipped = FakeProvider()
+    skipped.skipped_until = utcnow() + timedelta(hours=20)
+    value.providers = {"linkedin_search": skipped}
+    value.reload = AsyncMock()
+    value.intervals = {"linkedin_search": None}
+    next_run = utcnow() + timedelta(hours=20)
+    value.brave_budget = SimpleNamespace(
+        status=AsyncMock(return_value={"next_collection_at": next_run.isoformat()})
+    )
+    assert [r async for r in value.collect()] == []
+    entry = (await value.health())["linkedin_search"]
+    assert entry["status"] == "not_due" and "last_success_at" not in entry
+    assert entry["next_attempt_at"] == next_run.isoformat()
+
+
+async def test_record_outcome_merges_counts_for_attempted_sources(settings, vacancy, tmp_path):
+    value = registry(settings, tmp_path, boards("one"))
+    value.providers = {"greenhouse:one": FakeProvider([vacancy])}
+    _ = [r async for r in value.collect()]
+    await value.record_outcome({"greenhouse:one": {"stored": 1, "new": 1, "new_matching": 1}})
+    entry = (await value.health())["greenhouse:one"]
+    assert entry["new_matching"] == 1 and entry["last_new_matching_at"]
+    assert entry["duplicates"] == 0
+
+
+async def test_feed_refresh_keeps_stored_copy(settings, vacancy, tmp_path):
+    from jobradar.providers.feeds import STORED
+
+    value = registry(settings, tmp_path, {"headhunter_enabled": False})
+    provider = FakeProvider()
+    provider.refresh = AsyncMock(return_value=STORED)
+    value.reload = AsyncMock()
+    value.providers = {"rss:habr_career": provider}
+    data = vacancy.model_dump() | {"source": "rss:habr_career", "url": str(vacancy.url)}
+    stored = Vacancy(**data, relevance_score=80, matching_reason="ok")
+    fresh = await value.refresh_vacancy(stored)
+    assert fresh.title == vacancy.title and fresh.source == "rss:habr_career"
+
+
+async def test_configured_feeds_and_boards_are_built_from_config(settings, tmp_path):
+    config = {
+        "headhunter_enabled": False,
+        "company_boards": [
+            {"kind": "greenhouse", "board": "wolt", "company": "Wolt"},
+            {"kind": "lever", "board": "off", "company": "Off", "enabled": False},
+            {
+                "kind": "wordpress",
+                "board": "indrive",
+                "company": "inDrive",
+                "url": "https://careers.indrive.com",
+                "post_type": "open_position",
+            },
+        ],
+        "job_feeds": [
+            {"kind": "himalayas", "searches": [{"q": "python"}]},
+            {"kind": "jobicy", "enabled": False},
+            {
+                "kind": "rss",
+                "name": "habr_career",
+                "format": "habr_career",
+                "urls": ["https://career.habr.com/vacancies/rss?city_id=682"],
+            },
+        ],
+    }
+    value = registry(settings, tmp_path, config)
+    await value.reload()
+    assert set(value.providers) == {
+        "greenhouse:wolt",
+        "wordpress:indrive",
+        "himalayas",
+        "rss:habr_career",
+    }
+    assert value.intervals["greenhouse:wolt"] == timedelta(hours=3)
+    assert value.intervals["himalayas"] == timedelta(hours=6)
+    first = value.providers["himalayas"]
+    await value.reload()
+    assert value.providers["himalayas"] is first  # Unchanged config keeps pacing state.
+    status = await value.status()
+    assert [feed["kind"] for feed in status["feeds"]] == ["himalayas", "jobicy", "rss"]
+
+
+def test_repository_config_is_valid_and_has_no_secrets():
+    from pathlib import Path
+
+    from jobradar.sources import load_sources
+
+    path = Path(__file__).parents[1] / "config/sources.json"
+    config = load_sources(path)
+    assert {feed.source for feed in config.job_feeds} >= {"himalayas", "jobicy", "rss:habr_career"}
+    text = path.read_text(encoding="utf-8").lower()
+    assert "token" not in text and "api_key" not in text and "password" not in text

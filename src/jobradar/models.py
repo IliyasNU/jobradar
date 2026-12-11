@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -54,6 +55,10 @@ class Vacancy(Base):
     relevance_score: Mapped[int] = mapped_column(Integer, index=True)
     matching_reason: Mapped[str] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # Same posting seen through several sources (company board, aggregator, channel repost).
+    fingerprint: Mapped[str | None] = mapped_column(String(40), index=True)
+    # Lower is more authoritative: 0 employer/ATS, 1 aggregator feed, 2 channel, 3 web index.
+    source_rank: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
 
 
 class NotificationSlot(Base):

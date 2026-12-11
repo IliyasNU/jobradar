@@ -158,3 +158,187 @@ def test_html_escaped_length_and_no_fabricated_salary(vacancy):
     assert "&lt;b&gt;" in text and "&lt;company&gt;" in text
     assert "<script>" not in text and "💰" not in text
     assert len(text) < 4096
+
+
+def stored(vacancy, **update):
+    data = vacancy.model_dump() | {"url": str(vacancy.url)}
+    data.update(update)
+    v = Vacancy(**data, relevance_score=82, matching_reason="Python backend")
+    v.id = data.get("id", 7)
+    return v
+
+
+def test_card_separates_publication_from_discovery_and_credits_aggregator(vacancy):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    v = stored(
+        vacancy,
+        source="himalayas",
+        published_at=None,
+        collected_at=datetime(2026, 12, 10, 4, 30, tzinfo=UTC),
+    )
+    text = render_vacancy(v, tz=ZoneInfo("Asia/Almaty"))
+    assert "Дата публикации не указана источником" in text
+    assert "Обнаружено JobRadar: 10.12.2026 09:30" in text  # Local time, not UTC.
+    assert '<a href="https://himalayas.app">Himalayas</a>' in text
+
+    dated = stored(
+        vacancy,
+        source="greenhouse:wolt",
+        company="Wolt",
+        published_at=utcnow(),
+        collected_at=utcnow(),
+    )
+    text = render_vacancy(dated)
+    assert "📅 Опубликовано:" in text and "(сегодня)" in text
+    assert "Greenhouse · Wolt" in text and "<a href" not in text
+
+
+def test_card_links_other_sources_and_marks_closed(vacancy):
+    main = stored(vacancy, source="greenhouse:example", collected_at=utcnow(), is_active=False)
+    other = stored(
+        vacancy,
+        id=8,
+        source="telegram",
+        url='https://t.me/jobs/5"><script>',
+        collected_at=utcnow(),
+    )
+    text = render_vacancy(main, also=[other])
+    assert "Вакансия закрыта" in text
+    assert "🔁 Также опубликовано: <a href=" in text and "Telegram" in text
+    assert "<script>" not in text
+
+
+def test_keyboard_has_save_and_hide_actions(vacancy):
+    from jobradar.telegram import ACTION, vacancy_keyboard
+
+    keyboard = vacancy_keyboard(stored(vacancy, collected_at=utcnow()), saved=True)
+    actions = [button.callback_data for button in keyboard.inline_keyboard[1]]
+    assert actions == ["save:7", "hide:7"]
+    assert keyboard.inline_keyboard[1][0].text.startswith("★")
+    assert all(ACTION.fullmatch(action) for action in actions)
+    assert not ACTION.fullmatch("save:0") and not ACTION.fullmatch("hide:1;drop")
+
+
+async def test_sender_adds_duplicates_and_saved_state(vacancy):
+    repo = SimpleNamespace(
+        also_found=AsyncMock(return_value=[]), is_saved=AsyncMock(return_value=True)
+    )
+    bot = SimpleNamespace(send_message=AsyncMock())
+    v = stored(vacancy, collected_at=utcnow())
+    await TelegramSender(bot, 123456, repo).send(v)
+    repo.also_found.assert_awaited_once_with(v)
+    markup = bot.send_message.await_args.kwargs["reply_markup"]
+    assert markup.inline_keyboard[1][0].text.startswith("★")
+
+
+async def test_search_command_uses_keyword_listing(settings):
+    vacancy = SimpleNamespace(id=1)
+    repo = SimpleNamespace(
+        settings=settings, listing=AsyncMock(return_value=([vacancy], 4)), view=AsyncMock()
+    )
+    sender = SimpleNamespace(send=AsyncMock(), send_text=AsyncMock())
+    await Commands(repo, sender).execute("search", "  FastAPI   Астана ")
+    repo.listing.assert_awaited_once_with(
+        limit=settings.latest_count, keyword="FastAPI Астана", sort="best"
+    )
+    assert "найдено 4" in sender.send_text.await_args.args[0]
+    sender.send.assert_awaited_once_with(vacancy)
+    repo.view.assert_awaited_once_with(1, "manual")
+
+    sender = SimpleNamespace(send=AsyncMock(), send_text=AsyncMock())
+    await Commands(repo, sender).execute("search", "")
+    assert "Формат" in sender.send_text.await_args.args[0]
+
+
+async def test_saved_command_and_actions(settings):
+    vacancy = SimpleNamespace(id=3)
+    repo = SimpleNamespace(
+        settings=settings,
+        saved=AsyncMock(return_value=[vacancy]),
+        toggle_saved=AsyncMock(return_value=True),
+        hide=AsyncMock(side_effect=LookupError),
+    )
+    sender = SimpleNamespace(send=AsyncMock(), send_text=AsyncMock())
+    commands = Commands(repo, sender)
+    await commands.execute("saved")
+    sender.send.assert_awaited_once_with(vacancy)
+    assert await commands.act("save", 3) == ("⭐ Сохранено", True)
+    text, state = await commands.act("hide", 3)
+    assert "удалена" in text and state is None
+
+
+async def test_dispatcher_routes_actions_only_for_owner(settings):
+    commands = SimpleNamespace(execute=AsyncMock(), act=AsyncMock(return_value=("ok", None)))
+    dispatcher = create_dispatcher(settings, commands)
+    bot = Bot("123456:unit-test-not-a-real-token")
+    bot.session = AsyncMock()
+
+    def callback(user_id, data):
+        return CallbackQuery(
+            id="1",
+            from_user=User(id=user_id, is_bot=False, first_name="X"),
+            chat_instance="1",
+            message=message(user_id, user_id),
+            data=data,
+        )
+
+    try:
+        await dispatcher.feed_update(
+            bot, Update(update_id=1, callback_query=callback(999, "hide:5"))
+        )
+        commands.act.assert_not_awaited()
+        await dispatcher.feed_update(
+            bot, Update(update_id=2, callback_query=callback(123456, "save:5"))
+        )
+        commands.act.assert_awaited_once_with("save", 5)
+        await dispatcher.feed_update(
+            bot, Update(update_id=3, message=message(text="/search python"))
+        )
+        commands.execute.assert_awaited_once_with("search", "python")
+    finally:
+        await bot.session.close()
+
+
+def test_sources_diagnostics_render(settings):
+    from zoneinfo import ZoneInfo
+
+    from jobradar.telegram import render_sources
+
+    status = {
+        "telegram": {"channels": ["workitkz"], "account_reader_configured": True},
+        "headhunter": {"enabled": True},
+        "linkedin": {
+            "enabled": True,
+            "search_key_configured": True,
+            "budget": {
+                "requests_reserved": 24,
+                "request_limit": 800,
+                "collection_interval_hours": 24,
+            },
+        },
+        "companies": [{"kind": "greenhouse", "board": "wolt", "company": "Wolt"}],
+        "health": {
+            "greenhouse:wolt": {
+                "status": "ok",
+                "last_attempt_at": "2026-12-11T06:00:00+00:00",
+                "last_success_at": "2026-12-11T06:00:00+00:00",
+                "fetched": 205,
+                "collected": 7,
+                "new_matching": 2,
+                "next_attempt_at": "2026-12-11T09:00:00+00:00",
+            },
+            "hh": {
+                "status": "failed",
+                "last_attempt_at": "2026-12-11T06:00:00+00:00",
+                "last_error": "HeadHunter HTTP 403 <b>",
+                "collected": 0,
+                "next_attempt_at": None,
+            },
+        },
+    }
+    text = render_sources(status, ZoneInfo("Asia/Almaty"))
+    assert "✅ Greenhouse · Wolt: 11.12 11:00 · 11.12 11:00 · 205/7/2 · след. 11.12 14:00" in text
+    assert "❌ HeadHunter" in text and "HTTP 403 &lt;b&gt;" in text
+    assert "24/800" in text and len(text) <= 4000

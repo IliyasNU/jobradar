@@ -1,8 +1,20 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    exists,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from jobradar.config import Settings
 from jobradar.db import Database
@@ -15,9 +27,18 @@ from jobradar.models import (
     VacancyView,
     utcnow,
 )
+from jobradar.quality import fingerprint, source_rank
 from jobradar.schemas import NormalizedVacancy
 
 Sort = Literal["latest", "best"]
+
+
+@dataclass(frozen=True)
+class Stored:
+    id: int
+    inserted: bool
+    # Another source already holds the same posting (shown once, via the best source).
+    duplicate: bool
 
 
 class Repository:
@@ -44,26 +65,69 @@ class Repository:
             await self.setting("notifications_paused", False)
         )
 
-    async def upsert(self, vacancy: NormalizedVacancy, match: Match) -> None:
+    async def upsert(self, vacancy: NormalizedVacancy, match: Match) -> Stored:
         values = vacancy.model_dump()
         values["url"] = str(vacancy.url)
         values.update(
-            relevance_score=match.score, matching_reason=match.reason, updated_at=utcnow()
+            relevance_score=match.score,
+            matching_reason=match.reason,
+            updated_at=utcnow(),
+            fingerprint=fingerprint(
+                vacancy.source, vacancy.title, vacancy.company, vacancy.description
+            ),
+            source_rank=source_rank(vacancy.source),
         )
         async with self.db.sessions() as session, session.begin():
+            # collected_at is set on first discovery only and never moves afterwards.
             statement = insert(Vacancy).values(**values, collected_at=utcnow())
-            await session.execute(
-                statement.on_conflict_do_update(
-                    constraint="uq_vacancy_source_external",
-                    set_={
-                        **values,
-                        "published_at": func.coalesce(
-                            statement.excluded.published_at,
-                            Vacancy.published_at,
-                        ),
-                    },
+            row = (
+                await session.execute(
+                    statement.on_conflict_do_update(
+                        constraint="uq_vacancy_source_external",
+                        set_={
+                            **values,
+                            "published_at": func.coalesce(
+                                statement.excluded.published_at,
+                                Vacancy.published_at,
+                            ),
+                        },
+                    ).returning(Vacancy.id, literal_column("(xmax = 0)").label("inserted"))
                 )
+            ).one()
+            duplicate = False
+            if values["fingerprint"]:
+                other = aliased(Vacancy)
+                duplicate = bool(
+                    await session.scalar(
+                        select(
+                            exists().where(
+                                other.fingerprint == values["fingerprint"],
+                                other.id != row.id,
+                                or_(
+                                    other.source != vacancy.source,
+                                    vacancy.source == "telegram",
+                                ),
+                            )
+                        )
+                    )
+                )
+            return Stored(row.id, bool(row.inserted), duplicate)
+
+    async def deactivate_missing(self, source: str, seen: set[str]) -> int:
+        """Close stored postings absent from a complete listing of the same source."""
+        if not seen:
+            return 0
+        async with self.db.sessions() as session, session.begin():
+            result = await session.execute(
+                update(Vacancy)
+                .where(
+                    Vacancy.source == source,
+                    Vacancy.is_active.is_(True),
+                    Vacancy.external_id.not_in(sorted(seen)),
+                )
+                .values(is_active=False, updated_at=utcnow())
             )
+            return result.rowcount or 0
 
     async def deactivate(self, source: str, external_id: str) -> None:
         async with self.db.sessions() as session, session.begin():
@@ -87,14 +151,61 @@ class Repository:
                 .values(is_active=False)
             )
 
-    def eligible(self, minimum: int | None = None) -> tuple:
+    @staticmethod
+    def same_posting(other) -> ColumnElement[bool]:
+        """Another row of the same posting: another source, or another Telegram channel."""
+        return and_(
+            other.fingerprint == Vacancy.fingerprint,
+            other.id != Vacancy.id,
+            or_(other.source != Vacancy.source, Vacancy.source == "telegram"),
+        )
+
+    def group_ids(self):
+        """IDs of this vacancy and its cross-source duplicates (correlated subquery)."""
+        other = aliased(Vacancy)
         return (
-            Vacancy.is_active.is_(True),
-            func.coalesce(Vacancy.published_at, Vacancy.collected_at)
+            select(other.id)
+            .where(or_(other.id == Vacancy.id, self.same_posting(other)))
+            .correlate(Vacancy)
+        )
+
+    def _fresh(self, model, minimum: int | None) -> tuple:
+        return (
+            model.is_active.is_(True),
+            func.coalesce(model.published_at, model.collected_at)
             >= utcnow() - timedelta(days=self.settings.vacancy_max_age_days),
-            Vacancy.relevance_score
+            model.relevance_score
             >= (self.settings.min_relevance_score if minimum is None else minimum),
         )
+
+    def eligible(self, minimum: int | None = None) -> tuple:
+        other = aliased(Vacancy)
+        # Show one row per posting: the most authoritative eligible source, then the oldest.
+        shadowed = exists(
+            select(other.id)
+            .where(
+                self.same_posting(other),
+                *self._fresh(other, minimum),
+                or_(
+                    other.source_rank < Vacancy.source_rank,
+                    and_(other.source_rank == Vacancy.source_rank, other.id < Vacancy.id),
+                ),
+            )
+            .correlate(Vacancy)
+        )
+        return (*self._fresh(Vacancy, minimum), ~shadowed, ~self.group_viewed("hidden"))
+
+    def group_viewed(self, view_type: str | None = None) -> ColumnElement[bool]:
+        filters = [VacancyView.vacancy_id.in_(self.group_ids())]
+        if view_type:
+            filters.append(VacancyView.view_type == view_type)
+        return exists(select(VacancyView.id).where(*filters).correlate(Vacancy))
+
+    def group_notified(self, status: str | None = None) -> ColumnElement[bool]:
+        filters = [Notification.vacancy_id.in_(self.group_ids())]
+        if status:
+            filters.append(Notification.status == status)
+        return exists(select(Notification.id).where(*filters).correlate(Vacancy))
 
     async def listing(
         self,
@@ -125,13 +236,7 @@ class Repository:
             return list(rows), total or 0
 
     async def random(self) -> Vacancy | None:
-        viewed = exists(select(VacancyView.id).where(VacancyView.vacancy_id == Vacancy.id))
-        sent = exists(
-            select(Notification.id).where(
-                Notification.vacancy_id == Vacancy.id,
-                Notification.status == "sent",
-            )
-        )
+        viewed, sent = self.group_viewed(), self.group_notified("sent")
         async with self.db.sessions() as session:
             return await session.scalar(
                 select(Vacancy)
@@ -157,6 +262,69 @@ class Repository:
                     set_={"viewed_at": utcnow()},
                 )
             )
+
+    async def toggle_saved(self, vacancy_id: int) -> bool:
+        """Save or unsave a vacancy; returns whether it is saved now."""
+        async with self.db.sessions() as session, session.begin():
+            removed = await session.execute(
+                delete(VacancyView).where(
+                    VacancyView.vacancy_id == vacancy_id, VacancyView.view_type == "saved"
+                )
+            )
+            if removed.rowcount:
+                return False
+            if await session.get(Vacancy, vacancy_id) is None:
+                raise LookupError("Vacancy not found")
+            session.add(VacancyView(vacancy_id=vacancy_id, view_type="saved", viewed_at=utcnow()))
+            return True
+
+    async def hide(self, vacancy_id: int) -> None:
+        async with self.db.sessions() as session:
+            if await session.get(Vacancy, vacancy_id) is None:
+                raise LookupError("Vacancy not found")
+        await self.view(vacancy_id, "hidden")
+
+    async def saved(self, limit: int = 10) -> list[Vacancy]:
+        async with self.db.sessions() as session:
+            rows = await session.scalars(
+                select(Vacancy)
+                .join(VacancyView, VacancyView.vacancy_id == Vacancy.id)
+                .where(VacancyView.view_type == "saved")
+                .order_by(VacancyView.viewed_at.desc(), Vacancy.id.desc())
+                .limit(limit)
+            )
+            return list(rows)
+
+    async def is_saved(self, vacancy_id: int) -> bool:
+        async with self.db.sessions() as session:
+            return bool(
+                await session.scalar(
+                    select(
+                        exists().where(
+                            VacancyView.vacancy_id == vacancy_id,
+                            VacancyView.view_type == "saved",
+                        )
+                    )
+                )
+            )
+
+    async def also_found(self, vacancy: Vacancy, limit: int = 3) -> list[Vacancy]:
+        """Other active copies of the same posting, for "also published at" links."""
+        if not vacancy.fingerprint:
+            return []
+        async with self.db.sessions() as session:
+            rows = await session.scalars(
+                select(Vacancy)
+                .where(
+                    Vacancy.fingerprint == vacancy.fingerprint,
+                    Vacancy.id != vacancy.id,
+                    Vacancy.is_active.is_(True),
+                    or_(Vacancy.source != vacancy.source, vacancy.source == "telegram"),
+                )
+                .order_by(Vacancy.source_rank, Vacancy.id)
+                .limit(limit)
+            )
+            return list(rows)
 
     async def stats(self) -> dict[str, Any]:
         async with self.db.sessions() as session:

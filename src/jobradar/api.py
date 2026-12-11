@@ -98,8 +98,12 @@ def create_app(settings: Settings | None = None, resources: Resources | None = N
         return await r.provider.status()
 
     @app.post("/api/v1/collect", dependencies=protected)
-    async def collect(r: Annotated[Resources, Depends(res)]) -> dict:
-        return await r.collector.run()
+    async def collect(
+        r: Annotated[Resources, Depends(res)],
+        force: Annotated[bool, Query()] = False,
+    ) -> dict:
+        # force skips per-source intervals only; cooldowns and the Brave budget still apply.
+        return await r.collector.run(force=force)
 
     @app.get("/api/v1/collections", dependencies=protected)
     async def collections(

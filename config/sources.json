@@ -9,7 +9,70 @@
   "company_boards": [
     {"kind": "greenhouse", "board": "canonical", "company": "Canonical"},
     {"kind": "greenhouse", "board": "binance", "company": "Binance"},
-    {"kind": "greenhouse", "board": "xometryeurope", "company": "Xometry Europe"}
+    {"kind": "greenhouse", "board": "xometryeurope", "company": "Xometry Europe"},
+    {"kind": "greenhouse", "board": "wolt", "company": "Wolt"},
+    {"kind": "lever", "board": "xsolla", "company": "Xsolla"},
+    {"kind": "smartrecruiters", "board": "BoschGroup", "company": "Bosch Group", "country": "kz"},
+    {"kind": "smartrecruiters", "board": "DeliveryHero", "company": "Delivery Hero", "country": "kz"},
+    {"kind": "wordpress", "board": "indrive", "company": "inDrive", "url": "https://careers.indrive.com", "post_type": "open_position"}
+  ],
+  "job_feeds": [
+    {
+      "kind": "himalayas",
+      "country": "KZ",
+      "interval_hours": 6,
+      "searches": [
+        {
+          "q": "python",
+          "seniority": "Entry-level"
+        },
+        {
+          "q": "backend",
+          "seniority": "Entry-level"
+        },
+        {
+          "q": "software engineer",
+          "seniority": "Entry-level"
+        },
+        {
+          "q": "developer",
+          "seniority": "Entry-level"
+        },
+        {
+          "q": "machine learning",
+          "seniority": "Entry-level"
+        },
+        {
+          "q": "data engineer",
+          "seniority": "Entry-level"
+        },
+        {
+          "q": "engineer",
+          "employment_type": "Intern"
+        }
+      ]
+    },
+    {
+      "kind": "jobicy",
+      "geo": "anywhere",
+      "industries": [
+        "engineering",
+        "data-science"
+      ],
+      "interval_hours": 6
+    },
+    {
+      "kind": "rss",
+      "name": "habr_career",
+      "format": "habr_career",
+      "interval_hours": 3,
+      "urls": [
+        "https://career.habr.com/vacancies/rss?city_id=682&type=all",
+        "https://career.habr.com/vacancies/rss?city_id=680&type=all",
+        "https://career.habr.com/vacancies/rss?q=python&qid=1&type=all",
+        "https://career.habr.com/vacancies/rss?q=python&qid=3&type=all"
+      ]
+    }
   ],
   "linkedin_search_enabled": true,
   "linkedin_queries": [

@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from jobradar.config import Settings
 from jobradar.providers.hh import CooldownStore, ProviderCooldown, ProviderError
+from jobradar.quality import detect_location
 from jobradar.schemas import NormalizedVacancy
 
 log = logging.getLogger(__name__)
@@ -26,11 +27,14 @@ ROLE = re.compile(
     r"разработчик|инженер|программист|бэкенд|бекенд",
     re.I,
 )
-GEO_PATTERNS = [
-    (r"\bastana\b|астан[аы]|нур.?султан", "Astana"),
-    (r"\balmaty\b|алмат[аыи]", "Almaty"),
-    (r"\bkazakhstan\b|казахстан", "Kazakhstan"),
-]
+# Explicitly labelled role lines are stronger evidence than the first line naming a role.
+LABELLED_ROLE = re.compile(
+    r"^\W*(?:вакансия|позиция|должность|position|role|job title|vacancy|требуется|ищем)"
+    r"\s*[:—–-]\s*(.+)$",
+    re.I,
+)
+COMPANY_LINE = re.compile(r"^\W*(?:компания|company|работодатель|employer)\s*[:—–-]\s*(.+)$", re.I)
+INTRO = re.compile(r"^\W*(?:мы\b|we\b|наша|our\b|о компании|about us)", re.I)
 WORLDWIDE = re.compile(
     r"\bworldwide\b|\banywhere in the world\b|из любой страны|по всему миру",
     re.I,
@@ -68,6 +72,19 @@ def _marked_id(entity: Any) -> int:
     return value if value < -CHANNEL_MARK else -CHANNEL_MARK - value
 
 
+def pick_title(lines: list[str]) -> str | None:
+    """Choose the line that names the role, preferring explicit labels over prose."""
+    for line in lines[:20]:
+        labelled = LABELLED_ROLE.match(line)
+        if labelled and ROLE.search(labelled.group(1)):
+            return labelled.group(1).strip()
+    candidates = [line for line in lines[:30] if ROLE.search(line)]
+    if not candidates:
+        return None
+    concise = [line for line in candidates if len(line) <= 120 and not INTRO.match(line)]
+    return (concise or candidates)[0]
+
+
 def normalize_channel_post(message: Any) -> NormalizedVacancy | None:
     """Extract only explicit job data; returns None for non-jobs or absent geography.
 
@@ -79,18 +96,19 @@ def normalize_channel_post(message: Any) -> NormalizedVacancy | None:
         return None
     text = text.strip()[:100_000]
     lines = [line.strip(" \t#*•–—-📌🚀💼") for line in text.splitlines() if line.strip()]
-    title = next((line for line in lines if ROLE.search(line)), None)
+    title = pick_title(lines)
     if not title:
         return None
     # Bot/API text already contains real message text, so no HTML stripping is needed.
-    location = next(
-        (name for pattern, name in GEO_PATTERNS if re.search(pattern, text, re.I)), None
-    )
-    country = "Kazakhstan" if location else None
+    location, country = detect_location(text)
     if location is None and WORLDWIDE.search(text) and REMOTE.search(text):
         location = "Worldwide remote"
     if location is None:
         return None
+    company = next(
+        (m.group(1).strip()[:200] for line in lines[:15] if (m := COMPANY_LINE.match(line))),
+        None,
+    )
     chat = getattr(message, "chat", None)
     chat_id = getattr(message, "chat_id", None)
     if chat_id is None and chat is not None:
@@ -117,12 +135,13 @@ def normalize_channel_post(message: Any) -> NormalizedVacancy | None:
         source="telegram",
         external_id=f"{chat_id}:{message_id}",
         title=title[:1000],
+        company=company or None,
         location=location,
         country=country,
         description=text,
         url=url,
         published_at=date.astimezone(UTC),
-        # Raw posts have no structured skills/experience/company/salary: keep them unknown.
+        # Only an explicitly labelled company line is used; salary/experience stay unknown.
     )
 
 

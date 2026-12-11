@@ -1,7 +1,10 @@
 import logging
+import re
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from html import escape
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import (
@@ -24,8 +27,9 @@ from aiogram.types import (
 )
 
 from jobradar.config import Settings
-from jobradar.models import Vacancy
+from jobradar.models import Vacancy, utcnow
 from jobradar.notifications import DeliveryError
+from jobradar.quality import source_home, source_label
 from jobradar.repository import Repository
 from jobradar.scheduling import next_window
 
@@ -35,6 +39,8 @@ COMMANDS = {
     "random": "Случайная вакансия",
     "latest": "Свежие вакансии",
     "best": "Лучшие совпадения",
+    "search": "Поиск: /search fastapi",
+    "saved": "Избранное",
     "stats": "Статистика",
     "pause": "Пауза уведомлений",
     "resume": "Включить уведомления",
@@ -46,9 +52,26 @@ COMMANDS = {
 }
 
 
-def render_vacancy(v: Vacancy) -> str:
+ACTION = re.compile(r"^(save|hide):([1-9]\d{0,17})$")
+
+
+def ago(moment: datetime, now: datetime) -> str:
+    days = (now - moment).days
+    return "сегодня" if days <= 0 else "вчера" if days == 1 else f"{days} дн. назад"
+
+
+def render_vacancy(
+    v: Vacancy,
+    *,
+    also: list[Vacancy] | None = None,
+    tz: ZoneInfo | None = None,
+) -> str:
     safe = lambda value, limit: escape(str(value)[:limit])  # noqa: E731
+    tz = tz or ZoneInfo("Asia/Almaty")
+    now = utcnow()
     lines = ["🚀 <b>JobRadar — вакансия</b>", f"💼 <b>{safe(v.title, 320)}</b>"]
+    if v.is_active is False:
+        lines.append("⛔ Вакансия закрыта или устарела.")
     if v.source == "linkedin_search":
         lines.append("🔎 Найдено в поисковом индексе. Актуальность проверьте на LinkedIn.")
     if v.company:
@@ -79,25 +102,49 @@ def render_vacancy(v: Vacancy) -> str:
         if v.relevance_score >= 70
         else "Возможное"
     )
+    # Publication comes from the source; discovery is when JobRadar first saw the posting.
+    dates = [
+        (
+            f"📅 Опубликовано: {v.published_at.astimezone(tz):%d.%m.%Y} "
+            f"({ago(v.published_at, now)})"
+            if v.published_at
+            else "📅 Дата публикации не указана источником"
+        )
+    ]
+    if v.collected_at:
+        dates.append(f"🔎 Обнаружено JobRadar: {v.collected_at.astimezone(tz):%d.%m.%Y %H:%M}")
+    home = source_home(v.source)
+    name = safe(source_label(v.source, v.company), 120)
+    source = f'<a href="{escape(home)}">{name}</a>' if home else name
     lines.extend(
         [
             f"🎯 {label} совпадение: <b>{v.relevance_score}/100</b>",
             f"✅ {safe(v.matching_reason, 600)}",
-            (
-                f"📅 Опубликовано: {v.published_at:%d.%m.%Y}"
-                if v.published_at
-                else "📅 Дата публикации не указана источником"
-            ),
-            f"📡 Источник: {safe(v.source, 80)}",
+            "\n".join(dates),
+            f"📡 Источник: {source}",
         ]
     )
+    if also:
+        links = ", ".join(
+            f'<a href="{escape(other.url, quote=True)}">'
+            f"{safe(source_label(other.source, other.company), 60)}</a>"
+            for other in also
+        )
+        lines.append(f"🔁 Также опубликовано: {links}")
     return "\n\n".join(lines)
 
 
-def vacancy_keyboard(v: Vacancy) -> InlineKeyboardMarkup:
+def vacancy_keyboard(v: Vacancy, *, saved: bool = False) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🔗 Открыть вакансию", url=v.url)],
+            [
+                InlineKeyboardButton(
+                    text="★ Убрать из избранного" if saved else "⭐ В избранное",
+                    callback_data=f"save:{v.id}",
+                ),
+                InlineKeyboardButton(text="🙈 Скрыть", callback_data=f"hide:{v.id}"),
+            ],
             [InlineKeyboardButton(text="🎲 Ещё вакансия", callback_data="random")],
         ]
     )
@@ -120,11 +167,25 @@ def menu() -> InlineKeyboardMarkup:
 
 
 class TelegramSender:
-    def __init__(self, bot: Bot, admin_id: int):
-        self.bot, self.admin_id = bot, admin_id
+    def __init__(
+        self,
+        bot: Bot,
+        admin_id: int,
+        repo: Repository | None = None,
+        timezone: str = "Asia/Almaty",
+    ):
+        self.bot, self.admin_id, self.repo = bot, admin_id, repo
+        self.tz = ZoneInfo(timezone)
 
     async def send(self, vacancy: Vacancy) -> None:
-        await self.send_text(render_vacancy(vacancy), vacancy_keyboard(vacancy))
+        also, saved = [], False
+        if self.repo is not None:
+            also = await self.repo.also_found(vacancy)
+            saved = await self.repo.is_saved(vacancy.id)
+        await self.send_text(
+            render_vacancy(vacancy, also=also, tz=self.tz),
+            vacancy_keyboard(vacancy, saved=saved),
+        )
 
     async def send_text(self, text: str, keyboard: InlineKeyboardMarkup | None = None) -> None:
         try:
@@ -188,27 +249,38 @@ class Commands:
                     await self.sender.send_text(f"Формат: /{command} @channel_username")
                     return
             status = await self.sources.status()
-            channels = ", ".join(
-                "@" + ch if not ch.startswith("-") else ch for ch in status["telegram"]["channels"]
-            )
-            reader = (
-                "подключён"
-                if status["telegram"]["account_reader_configured"]
-                else "нужна сессия аккаунта; bot token читает только добавленные каналы"
-            )
-            linkedin = status["linkedin"]
-            budget = linkedin["budget"]
-            linkedin_ready = linkedin["enabled"] and linkedin["search_key_configured"]
             await self.sender.send_text(
-                f"📡 Telegram: {escape(channels) or 'список пуст'}\nЧтение истории: {reader}\n"
-                f"Компаний: {len(status['companies'])}\n"
-                f"HeadHunter: {'включён' if status['headhunter']['enabled'] else 'выключен'}\n"
-                f"LinkedIn через поисковый API: "
-                f"{'включён' if linkedin_ready else 'не настроен'}\n"
-                f"Brave: {budget['requests_reserved']}/{budget['request_limit']} запросов "
-                f"за 31 день; сбор раз в {budget['collection_interval_hours']} ч.\n"
-                "Список каналов сохраняется в БД. Настройка сессии — в локальной инструкции."
+                render_sources(status, ZoneInfo(self.repo.settings.timezone))
             )
+            return
+        if command == "search":
+            keyword = " ".join(argument.split())[:60]
+            if len(keyword) < 2:
+                await self.sender.send_text(
+                    "Формат: /search слово — например, /search fastapi или /search Астана"
+                )
+                return
+            rows, total = await self.repo.listing(
+                limit=self.repo.settings.latest_count, keyword=keyword, sort="best"
+            )
+            if not rows:
+                await self.sender.send_text(
+                    f"По запросу «{escape(keyword)}» подходящих актуальных вакансий нет."
+                )
+                return
+            await self.sender.send_text(
+                f"🔎 «{escape(keyword)}»: найдено {total}, показываю {len(rows)} лучших."
+            )
+            for vacancy in rows:
+                await self.sender.send(vacancy)
+                await self.repo.view(vacancy.id, "manual")
+            return
+        if command == "saved":
+            rows = await self.repo.saved(limit=10)
+            if not rows:
+                await self.sender.send_text("Избранное пусто. Нажмите ⭐ под вакансией.")
+            for vacancy in rows:
+                await self.sender.send(vacancy)
             return
         if command in ("random", "latest", "best"):
             if command == "random":
@@ -254,10 +326,6 @@ class Commands:
                 if command == "start"
                 else ""
             )
-            from datetime import datetime, timedelta
-
-            from jobradar.models import utcnow
-
             heartbeat = stats["worker_heartbeat"]
             alive = heartbeat and utcnow() - datetime.fromisoformat(heartbeat) < timedelta(
                 minutes=5
@@ -277,6 +345,73 @@ class Commands:
                 "\n".join(f"/{k} — {v}" for k, v in COMMANDS.items()), menu()
             )
 
+    async def act(self, action: str, vacancy_id: int) -> tuple[str, bool | None]:
+        """Handle a vacancy button; returns the toast text and the new saved state."""
+        try:
+            if action == "save":
+                saved = await self.repo.toggle_saved(vacancy_id)
+                return ("⭐ Сохранено" if saved else "Убрано из избранного"), saved
+            await self.repo.hide(vacancy_id)
+            return "🙈 Скрыто: больше не покажу эту вакансию", None
+        except LookupError:
+            return "Вакансия уже удалена из базы", None
+
+
+STATUS_ICONS = {"ok": "✅", "partial": "⚠️", "failed": "❌", "cooldown": "⏳", "not_due": "💤"}
+
+
+def render_sources(status: dict, tz: ZoneInfo) -> str:
+    def when(value: str | None) -> str:
+        if not value:
+            return "—"
+        try:
+            return f"{datetime.fromisoformat(value).astimezone(tz):%d.%m %H:%M}"
+        except ValueError:
+            return "—"
+
+    channels = ", ".join(
+        "@" + ch if not ch.startswith("-") else ch for ch in status["telegram"]["channels"]
+    )
+    reader = (
+        "подключено"
+        if status["telegram"]["account_reader_configured"]
+        else "нужна сессия аккаунта; bot token читает только добавленные каналы"
+    )
+    linkedin = status["linkedin"]
+    budget = linkedin["budget"]
+    linkedin_ready = linkedin["enabled"] and linkedin["search_key_configured"]
+    lines = [
+        "📡 <b>Источники</b>",
+        f"Telegram-каналы: {escape(channels) or 'список пуст'}\nЧтение истории: {reader}",
+        f"HeadHunter: {'включён' if status['headhunter']['enabled'] else 'выключен'}",
+        f"LinkedIn через поисковый API: {'включён' if linkedin_ready else 'не настроен'}; "
+        f"Brave: {budget['requests_reserved']}/{budget['request_limit']} запросов за 31 день, "
+        f"сбор раз в {budget['collection_interval_hours']} ч.",
+        "",
+        "<b>Диагностика</b> (попытка · успех · получено/свежих/новых подходящих · след.):",
+    ]
+    health = status.get("health") or {}
+    companies = {f"{c['kind']}:{c['board']}": c["company"] for c in status.get("companies", [])}
+    for source, entry in sorted(health.items(), key=lambda item: item[0]):
+        icon = STATUS_ICONS.get(entry.get("status"), "•")
+        next_at = entry.get("next_attempt_at")
+        name = escape(source_label(source, companies.get(source)))
+        line = (
+            f"{icon} {name}: {when(entry.get('last_attempt_at'))} · "
+            f"{when(entry.get('last_success_at'))} · "
+            f"{entry.get('fetched', entry.get('collected', 0))}/{entry.get('collected', 0)}/"
+            f"{entry.get('new_matching', 0)} · "
+            f"след. {when(next_at) if next_at else 'в ближайший сбор'}"
+        )
+        if entry.get("status") in ("failed", "cooldown") and entry.get("last_error"):
+            line += f"\n    ↳ {escape(str(entry['last_error'])[:120])}"
+        lines.append(line)
+    if not health:
+        lines.append("Сбор ещё не выполнялся.")
+    lines.append("\nКаналы: /addchannel @name, /removechannel @name.")
+    text = "\n".join(lines)
+    return text if len(text) <= 4000 else text[:3990] + "\n…"
+
 
 def create_dispatcher(settings: Settings, commands: Commands, channel_ingestor=None) -> Dispatcher:
     dispatcher, router = Dispatcher(), Router()
@@ -287,7 +422,7 @@ def create_dispatcher(settings: Settings, commands: Commands, channel_ingestor=N
     async def handle_message(message: Message) -> None:
         command = (message.text or "/help").split()[0].split("@")[0].lstrip("/")
         try:
-            if command in ("addchannel", "removechannel"):
+            if command in ("addchannel", "removechannel", "search"):
                 parts = (message.text or "").split(maxsplit=1)
                 await commands.execute(command, parts[1] if len(parts) > 1 else "")
             else:
@@ -302,8 +437,29 @@ def create_dispatcher(settings: Settings, commands: Commands, channel_ingestor=N
         except Exception as exc:
             log.error("callback_failed error_type=%s", type(exc).__name__)
 
+    async def handle_action(callback: CallbackQuery) -> None:
+        match = ACTION.fullmatch(callback.data or "")
+        try:
+            text, saved = await commands.act(match.group(1), int(match.group(2)))
+            await callback.answer(text)
+            message = callback.message
+            if match.group(1) == "hide" and isinstance(message, Message):
+                await message.delete()
+            elif saved is not None and isinstance(message, Message) and message.reply_markup:
+                rows = message.reply_markup.inline_keyboard
+                rows[1][0] = InlineKeyboardButton(
+                    text="★ Убрать из избранного" if saved else "⭐ В избранное",
+                    callback_data=callback.data,
+                )
+                await message.edit_reply_markup(
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+                )
+        except Exception as exc:
+            log.error("action_failed error_type=%s", type(exc).__name__)
+
     router.message.register(handle_message, Command(*COMMANDS.keys()))
     router.callback_query.register(handle_callback, F.data.in_(set(COMMANDS)))
+    router.callback_query.register(handle_action, F.data.regexp(ACTION))
     if channel_ingestor is not None:
 
         async def handle_channel(message: Message) -> None:

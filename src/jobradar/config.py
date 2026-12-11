@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     brave_collection_interval_hours: int = Field(default=24, ge=24, le=168)
     brave_search_max_pages: int = Field(default=1, ge=1, le=3)
     hh_user_agent: str = "JobRadar/0.1 (personal vacancy discovery)"
+    # Neutral identifier for company/aggregator APIs; HH keeps its own contact agent.
+    source_user_agent: str = Field(
+        default="JobRadar/0.2 (personal job alerts)", min_length=3, max_length=200
+    )
+    source_timeout_seconds: int = Field(default=300, ge=30, le=1800)
+    source_max_response_bytes: int = Field(default=8_000_000, ge=100_000, le=32_000_000)
     hh_access_token: SecretStr | None = None
     hh_per_page: int = Field(default=50, ge=1, le=100)
     hh_max_pages: int = Field(default=10, ge=1, le=20)

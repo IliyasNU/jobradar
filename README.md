@@ -11,10 +11,11 @@
 | HeadHunter | Официальный API, поиск и полные описания, пагинация | `HH_ACCESS_TOKEN`, контактный `HH_USER_AGENT`; доступ зависит от правил HH |
 | Telegram: новые посты | Bot API `channel_post` и изменения постов | Добавить бота в каждый разрешённый канал |
 | Telegram: история каналов | Официальный Telegram API через Telethon, существующая пользовательская сессия | Собственные `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_SESSION` |
-| Карьерные страницы компаний | Официальные публичные Greenhouse, Lever и Ashby APIs | Список конкретных `kind`, `board`, `company` в `config/sources.json` |
+| Карьерные страницы компаний | Официальные публичные Greenhouse, Lever, Ashby, SmartRecruiters APIs и WordPress REST карьерных сайтов | Список `kind`, `board`, `company` в `config/sources.json` |
+| Площадки | Himalayas API (`country=KZ`), Jobicy API (worldwide), RSS/Atom (Хабр Карьера) | Блок `job_feeds` в `config/sources.json`; ключи не нужны |
 | LinkedIn | Поиск публичных ссылок через Brave Web Search API | `BRAVE_SEARCH_API_KEY` и `linkedin_search_enabled=true`; счётчик расхода в `/sources` |
 
-**Реализованный адаптер не означает, что источник уже подключён.** На VPS проверены 13 Telegram-каналов и API Canonical, Binance, Xometry Europe. Фактический список, результаты сбора и ограничения Astana Hub/LinkedIn/HH: [docs/SOURCES.md](docs/SOURCES.md). Telegram-токен бота не даёт доступ к истории чужих каналов, HeadHunter или LinkedIn. Необходимые разрешения и credentials настраиваются отдельно.
+**Реализованный адаптер не означает, что источник уже подключён.** Подключены 13 Telegram-каналов и 8 карьерных API: Canonical, Binance, Xometry Europe, Wolt, Xsolla, Bosch, Delivery Hero, inDrive. Также подключены Himalayas, Jobicy и RSS Хабр Карьеры. Фактический список, причины отказа от других площадок, результаты сбора и ограничения Astana Hub/LinkedIn/HH: [docs/SOURCES.md](docs/SOURCES.md). Telegram-токен бота не даёт доступ к истории чужих каналов, HeadHunter или LinkedIn. Необходимые разрешения и credentials настраиваются отдельно.
 
 ### Telegram-каналы
 
@@ -42,7 +43,7 @@
 
 ### Компании
 
-В `company_boards` подключены проверенные Greenhouse-доски Canonical, Binance и Xometry Europe. Чтобы добавить другую известную карьерную доску, добавьте объект такого вида:
+В `company_boards` подключены проверенные доски: Greenhouse (Canonical, Binance, Xometry Europe, Wolt), Lever (Xsolla), SmartRecruiters (Bosch Group и Delivery Hero с фильтром `country=kz`) и WordPress-сайт inDrive. Чтобы добавить другую известную карьерную доску, добавьте объект такого вида:
 
 ```json
 {
@@ -52,9 +53,13 @@
 }
 ```
 
-Это **пример формы, не включённый источник**. Поддержаны `kind`: `greenhouse`, `lever`, `ashby`. `board` — идентификатор из официальной карьерной страницы, не произвольный URL. Сначала проверьте реальный идентификатор компании. Настроенные доски перечитываются при сборе; каталог `config` смонтирован в контейнеры только для чтения.
+Это **пример формы, не включённый источник**. Поддержаны `kind`: `greenhouse`, `lever`, `ashby`, `smartrecruiters` (опционально `country`), `wordpress` (обязательны `url` корня сайта и `post_type`). `board` — идентификатор из официальной карьерной страницы, не произвольный URL. Сначала проверьте реальный идентификатор компании. У каждой доски есть `interval_hours` (по умолчанию 3) и `enabled`. Настроенные доски перечитываются при сборе; каталог `config` смонтирован в контейнеры только для чтения. Примеры всех форм: [docs/SOURCES.md](docs/SOURCES.md#как-добавить-источник).
 
-Официальные интерфейсы: [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html), [Lever Postings API](https://github.com/lever/postings-api), [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api).
+Официальные интерфейсы: [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html), [Lever Postings API](https://github.com/lever/postings-api), [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api). SmartRecruiters — публичный Posting API (`api.smartrecruiters.com/v1/companies/<id>/postings`), WordPress — стандартный REST `/wp-json/wp/v2/<post_type>`; оба проверены реальными ответами.
+
+### Площадки
+
+Блок `job_feeds` описывает общие площадки: `himalayas` (поиски `q`, `seniority`, `employment_type` по вакансиям, открытым жителям Казахстана), `jobicy` (`geo`, `industries`) и `rss` (`generic` RSS/Atom или `habr_career`). Карточка указывает площадку со ссылкой, как требуют их условия. Дата обновления у Himalayas и `<updated>` у Atom не используются как дата публикации.
 
 ### LinkedIn
 
@@ -113,12 +118,16 @@ docker compose run --rm --no-deps api python scripts/telegram_identity.py --mark
 | `/random` | Одна подходящая вакансия, сначала непросмотренная |
 | `/latest` | 5 свежих вакансий; количество настраивается |
 | `/best` | 5 вакансий с лучшей оценкой |
+| `/search слово` | Поиск по сохранённым подходящим вакансиям: `/search fastapi`, `/search Астана` |
+| `/saved` | Избранное: вакансии, отмеченные ⭐ (включая закрытые, с пометкой) |
 | `/stats` | Количество вакансий, уведомлений и последний успешный сбор |
 | `/status` | Heartbeat worker, пауза, интервал и следующее окно |
 | `/pause`, `/resume` | Сохранённая пауза автоуведомлений; сбор продолжается |
-| `/sources` | Подключённые источники и список каналов |
+| `/sources` | Источники и диагностика каждого: последняя попытка, успех, получено/свежих/новых подходящих, ошибка, следующая попытка |
 | `/addchannel @name` | Добавить разрешённый Telegram-канал |
 | `/removechannel @name` | Удалить канал из списка |
+
+Под каждой вакансией есть кнопки: «🔗 Открыть вакансию», «⭐ В избранное» (повторное нажатие убирает), «🙈 Скрыть» (вакансия и все её копии из других источников больше не показываются и не отправляются) и «🎲 Ещё вакансия». Карточка разделяет «📅 Опубликовано» (дата источника и сколько дней назад) и «🔎 Обнаружено JobRadar» (первое обнаружение, местное время). Также в ней указан источник и ссылки «Также опубликовано» на копии в других источниках.
 
 Команда добавления канала не предоставляет доступ к нему сама по себе. Нужны членство/права бота для новых постов либо авторизованная пользовательская сессия для чтения истории.
 
@@ -139,17 +148,18 @@ docker compose run --rm --no-deps api python scripts/telegram_identity.py --mark
 Модульный монолит: FastAPI и единственный Telegram/scheduler worker — независимые процессы с одной БД. Python 3.12+, Pydantic v2, SQLAlchemy async, asyncpg, Alembic, HTTPX, aiogram 3, APScheduler 3; Telethon — дополнительный reader. Без Redis, Celery и фронтенда.
 
 ```text
-HH / company APIs / Telegram / Brave index
-    → normalization → deterministic Matcher → PostgreSQL
+HH / company APIs / Himalayas, Jobicy, RSS / Telegram / Brave index
+    → normalization → non-vacancy filter → deterministic Matcher
+    → PostgreSQL (cross-source fingerprint, source rank, per-source health)
     → scheduled slot → persistent outbox → source refresh → private Telegram chat
 FastAPI and bot commands → stored vacancies / state / source configuration
 ```
 
 `providers/` содержит адаптеры источников и registry; `collection.py`, `matching.py`, `repository.py`, `notifications.py` — бизнес-логику; `telegram.py` и `api.py` — интерфейсы. `config/` — поиски и allowlists, `migrations/` — схема, `scripts/` — настройка/деплой, `tests/` — проверки, `docs/` — эксплуатация и результаты.
 
-Уникальность вакансии: `(source, external_id)`. Одна автоматическая запись на вакансию, стабильный уникальный ID каждого слота, PostgreSQL advisory locks для worker, сбора, постановки и отправки. Несколько worker с одной БД не запускаются; разные БД не координируют один bot token. Дубли одной и той же вакансии на разных платформах пока могут сохраняться отдельно.
+Уникальность записи: `(source, external_id)`. Копии одной вакансии на разных платформах связаны отпечатком `fingerprint`: компания + нормализованная должность, а для Telegram-репостов без компании — текст. В выдаче и уведомлениях показывается одна копия из самого надёжного источника (`source_rank`: API компании → площадка → Telegram → индекс). Отправленная или скрытая вакансия не приходит повторно через другой источник. Одна автоматическая запись на вакансию, стабильный уникальный ID каждого слота, PostgreSQL advisory locks для worker, сбора, постановки и отправки. Несколько worker с одной БД не запускаются; разные БД не координируют один bot token.
 
-По умолчанию сбор раз в 60 минут, до 3 новых вакансий в 12:00, 18:00 и 21:00 `Asia/Almaty`. Случайный выбор внутри близких пятибалльных групп сохраняет приоритет хороших совпадений. Просмотренные вручную вакансии не включаются в автоматическую подборку. При исчерпании новых `/random` может повторить просмотренные.
+По умолчанию сбор раз в 60 минут; каждый источник опрашивается не чаще своего `interval_hours` (Telegram — каждый сбор, компании и RSS — раз в 3 ч, Himalayas и Jobicy — раз в 6 ч, LinkedIn — раз в 24 ч). Неудачи подряд откладывают следующую попытку источника (до 24 ч), а тайм-аут одного источника (`SOURCE_TIMEOUT_SECONDS`, 300 с) не останавливает остальные. Уведомления: до 3 новых вакансий в 12:00, 18:00 и 21:00 `Asia/Almaty`. Случайный выбор внутри близких пятибалльных групп сохраняет приоритет хороших совпадений. Просмотренные вручную вакансии не включаются в автоматическую подборку. При исчерпании новых `/random` может повторить просмотренные.
 
 Очередь: `queued → sending → sent`; временная ошибка возвращает `queued`, постоянная/исчерпанные попытки — `failed`, закрытая/устаревшая запись — `cancelled`. До 5 попыток с exponential backoff. Cooldown сохраняется в БД. Свежие сохранённые попытки продолжаются после перезапуска, `sending` старше 5 минут восстанавливаются, очередь старше 24 часов отменяется. Все пропущенные cron-окна не воспроизводятся.
 
@@ -168,9 +178,9 @@ FastAPI and bot commands → stored vacancies / state / source configuration
 | `GET /api/v1/vacancies` | `limit`, `offset`, `minimum_score`, `keyword`, `sort=latest\|best` |
 | `GET /api/v1/vacancies/random` | Подходящая вакансия, фиксация просмотра; 404 при пустом пуле |
 | `GET /api/v1/stats` | Счётчики, последние успешные действия, heartbeat |
-| `GET /api/v1/sources` | Настройка и состояние источников без секретов |
+| `GET /api/v1/sources` | Настройка источников и диагностика `health` без секретов |
 | `GET /api/v1/collections` | История запусков, запросы, статусы и счётчики |
-| `POST /api/v1/collect` | Сбор; параллельный вызов возвращает `already_running` |
+| `POST /api/v1/collect` | Сбор источников, срок которых наступил; `?force=true` — всех сразу (cooldown и лимит Brave всё равно действуют). Параллельный вызов возвращает `already_running` |
 | `POST /api/v1/notifications/test` | Настоящее тестовое сообщение администратору |
 
 Readiness не подтверждает доступность внешних источников или Telegram. Проверяйте `/sources`, историю и логи. Пустой пул — корректный результат; тестовые вакансии в рабочую БД не добавляются.
@@ -197,4 +207,4 @@ uv run pytest -q
 
 ## Дальнейшая работа
 
-Сейчас подключение источников требует credentials и конкретных списков. Автоматическое обновление OAuth, универсальный crawler всех сайтов, гарантированная доступность каждого найденного объявления и multi-user режим не реализованы. Следующие возможные шаги: перенос проверенного локального deployment на VPS, GitHub-репозиторий без секретов, сопоставление с резюме, улучшение межплатформенной дедупликации и новые официальные APIs.
+Сейчас подключение источников требует credentials и конкретных списков. Автоматическое обновление OAuth, универсальный crawler всех сайтов, гарантированная доступность каждого найденного объявления и multi-user режим не реализованы. Следующие возможные шаги: сопоставление с резюме, официальный доступ HeadHunter, новые проверенные карьерные доски казахстанских компаний.

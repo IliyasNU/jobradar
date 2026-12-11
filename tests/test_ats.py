@@ -279,3 +279,192 @@ async def test_no_redirect_or_hh_token_forwarding(settings):
         with pytest.raises(ProviderError, match="302"):
             _ = [row async for row in source.collect()]
     assert len(calls) == 1
+
+
+def smartrecruiters(id="744000165674079", **update):
+    raw = {
+        "id": id,
+        "name": "Junior Python Backend Intern",
+        "location": {
+            "city": "Almaty",
+            "country": "kz",
+            "remote": False,
+            "hybrid": True,
+            "fullLocation": "Almaty, Almatı oblısı, Kazakhstan",
+        },
+        "releasedDate": "2026-12-07T05:19:15.808Z",
+        "postingUrl": f"https://jobs.smartrecruiters.com/example/{id}--",
+        "jobAd": {
+            "sections": {
+                "companyDescription": {"title": "Company", "text": "<p>Marketing text</p>"},
+                "jobDescription": {"title": "Role", "text": "<p>Python FastAPI APIs</p>"},
+                "qualifications": {"title": "You", "text": "<ul><li>Student</li></ul>"},
+            }
+        },
+        "active": True,
+        "experienceLevel": {"id": "internship", "label": "Internship"},
+        "typeOfEmployment": {"id": "intern", "label": "Intern"},
+    }
+    raw.update(update)
+    return raw
+
+
+async def test_smartrecruiters_country_filter_detail_and_real_publication(settings):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if request.url.path.endswith("/postings"):
+            return httpx.Response(
+                200,
+                json={"totalFound": 1, "content": [{"id": "744000165674079"}]},
+            )
+        return httpx.Response(200, json=smartrecruiters())
+
+    source = provider(settings, "smartrecruiters", handle, country="kz")
+    async with source.client:
+        [row] = [row async for row in source.collect()]
+    assert requests[0].url.host == "api.smartrecruiters.com"
+    assert requests[0].url.params["country"] == "kz"
+    assert requests[1].url.path == "/v1/companies/example/postings/744000165674079"
+    assert row.source == "smartrecruiters:example"
+    assert row.published_at == datetime(2026, 12, 7, 5, 19, 15, 808000, tzinfo=UTC)
+    assert row.country == "Kazakhstan" and row.location.startswith("Almaty")
+    assert row.employment_format == "Hybrid, Intern"
+    assert row.experience_requirement == "Internship"
+    assert "Marketing text" not in row.description and "Python FastAPI" in row.description
+    assert source.truncated is False
+
+
+async def test_smartrecruiters_rejects_foreign_posting_host(settings):
+    def handle(request):
+        if request.url.path.endswith("/postings"):
+            return httpx.Response(200, json={"totalFound": 1, "content": [{"id": "1"}]})
+        return httpx.Response(200, json=smartrecruiters("1", postingUrl="https://evil.example/1"))
+
+    source = provider(settings, "smartrecruiters", handle)
+    async with source.client:
+        with pytest.raises(ProviderError, match="invalid posting"):
+            _ = [row async for row in source.collect()]
+
+
+async def test_smartrecruiters_detail_cap_marks_snapshot_truncated(settings):
+    def handle(request):
+        if request.url.path.endswith("/postings"):
+            offset = int(request.url.params["offset"])
+            ids = [{"id": str(1000 + offset + i)} for i in range(100)]
+            return httpx.Response(200, json={"totalFound": 150, "content": ids})
+        posting = request.url.path.rsplit("/", 1)[1]
+        return httpx.Response(200, json=smartrecruiters(posting))
+
+    source = provider(settings, "smartrecruiters", handle)
+    async with source.client:
+        rows = [row async for row in source.collect()]
+    assert len(rows) == 60 and source.truncated is True
+
+
+async def test_smartrecruiters_refresh_inactive_or_missing(settings):
+    def handle(request):
+        if request.url.path.endswith("/1"):
+            return httpx.Response(200, json=smartrecruiters("1", active=False))
+        return httpx.Response(404)
+
+    source = provider(settings, "smartrecruiters", handle)
+    async with source.client:
+        assert await source.refresh("1") is None
+        assert await source.refresh("2") is None
+
+
+def wordpress(id=7619, title="Junior Python Developer &#8211; Kazakhstan", **update):
+    raw = {
+        "id": id,
+        "date_gmt": "2026-12-11T06:16:06",
+        "link": f"https://careers.example.com/vacancies/{id}/",
+        "title": {"rendered": title},
+        "content": {"rendered": "<div>Python, FastAPI and PostgreSQL in Almaty.</div>"},
+    }
+    raw.update(update)
+    return raw
+
+
+def wp_provider(settings, handle):
+    return provider(
+        settings,
+        "wordpress",
+        handle,
+        url="https://careers.example.com",
+        post_type="open_position",
+    )
+
+
+async def test_wordpress_recent_window_fields_and_country_suffix(settings):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json=[wordpress(), wordpress(7620, "Senior SRE &#8211; Philippines")],
+            headers={"X-WP-TotalPages": "1"},
+        )
+
+    source = wp_provider(settings, handle)
+    async with source.client:
+        rows = [row async for row in source.collect()]
+    assert requests[0].url.path == "/wp-json/wp/v2/open_position"
+    params = requests[0].url.params
+    assert params["_fields"] == "id,date_gmt,link,title,content"
+    assert params["orderby"] == "date" and "after" in params
+    assert rows[0].title == "Junior Python Developer – Kazakhstan"
+    assert rows[0].country == "Kazakhstan" and rows[0].location == "Kazakhstan"
+    assert rows[0].published_at == datetime(2026, 12, 11, 6, 16, 6, tzinfo=UTC)
+    assert rows[1].country is None and rows[1].location == "Philippines"
+
+
+async def test_wordpress_paginates_by_header_and_rejects_offsite_links(settings):
+    pages = []
+
+    def handle(request):
+        pages.append(request.url.params["page"])
+        return httpx.Response(
+            200,
+            json=[wordpress(int(request.url.params["page"]))],
+            headers={"X-WP-TotalPages": "2"},
+        )
+
+    source = wp_provider(settings, handle)
+    async with source.client:
+        rows = [row async for row in source.collect()]
+    assert pages == ["1", "2"] and len(rows) == 2
+
+    offsite = wp_provider(
+        settings,
+        lambda request: httpx.Response(200, json=[wordpress(link="https://evil.example/x")]),
+    )
+    async with offsite.client:
+        with pytest.raises(ProviderError, match="invalid posting"):
+            _ = [row async for row in offsite.collect()]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"url": "http://careers.example.com", "post_type": "open_position"},
+        {"url": "https://careers.example.com/jobs", "post_type": "open_position"},
+        {"url": "https://careers.example.com", "post_type": "../users"},
+        {"url": "https://careers.example.com"},
+    ],
+)
+def test_wordpress_configuration_is_strict(settings, kwargs):
+    with pytest.raises(ValueError):
+        provider(settings, "wordpress", lambda request: httpx.Response(200), **kwargs)
+
+
+async def test_wordpress_refresh_missing_post(settings):
+    def handle(request):
+        assert request.url.path == "/wp-json/wp/v2/open_position/7619"
+        return httpx.Response(404)
+
+    source = wp_provider(settings, handle)
+    async with source.client:
+        assert await source.refresh("7619") is None

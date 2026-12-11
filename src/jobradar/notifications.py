@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from jobradar.collection import Collector
@@ -68,9 +68,9 @@ class NotificationService:
             if not await self.repo.collection_recent():
                 slot.outcome = "stale_collection"
                 return 0
-            # Any lifetime automatic reservation prevents another slot reserving the same job.
-            reserved = exists(select(Notification.id).where(Notification.vacancy_id == Vacancy.id))
-            viewed = exists(select(VacancyView.id).where(VacancyView.vacancy_id == Vacancy.id))
+            # Any lifetime reservation of the same posting (from any source) or any view
+            # prevents another slot reserving it again.
+            reserved, viewed = self.repo.group_notified(), self.repo.group_viewed()
             rows = list(
                 await session.scalars(
                     select(Vacancy)

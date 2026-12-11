@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass
 
 from jobradar.config import Settings
+from jobradar.quality import non_vacancy_reason
 from jobradar.schemas import NormalizedVacancy
 from jobradar.search import SearchConfig
 
@@ -54,6 +55,7 @@ def required_three_plus(text: str) -> bool:
 
 
 def location_score(v: NormalizedVacancy) -> tuple[float, str] | None:
+    """Owner priority: Astana, then Almaty/other Kazakhstan, then confirmed remote access."""
     description = v.description or ""
     location = (v.location or "").lower()
     text = f"{location} {description}"
@@ -76,16 +78,18 @@ def location_score(v: NormalizedVacancy) -> tuple[float, str] | None:
         r"(?:kazakhstan|казахстан)[^.;]{0,60}(?:remote|удал[её]н)",
         text,
     )
-    if remote and (kz or explicit_kz):
-        return 1.0, "удалённая работа с доступностью для Казахстана"
-    if kz:
-        if has(r"астана|astana|нур.султан", location):
-            return 1.0, "Астана"
-        if has(r"алмат|almat", location):
-            return 0.85, "Алматы"
+    astana = has(r"астана|astana|нур.султан", location)
+    almaty = has(r"алмат|almat", location)
+    if astana:
+        return 1.0, "Астана"
+    if almaty:
+        return 0.85, "Алматы"
+    if kz and not remote:
         return 0.7, "Казахстан"
-    if has(r"астана|astana|нур.султан|алматы|almaty", location):
-        return (1.0 if has(r"астана|astana|нур.султан", location) else 0.85), location
+    if remote and (kz or explicit_kz):
+        return 0.65, "удалённая работа с доступностью для Казахстана"
+    if kz:
+        return 0.7, "Казахстан"
     return None  # Bare 'remote' never proves Kazakhstan eligibility.
 
 
@@ -102,8 +106,16 @@ class Matcher:
 
         if not v.is_active:
             return reject("Вакансия закрыта")
+        not_job = non_vacancy_reason(v.title, v.description, v.source)
+        if not_job:
+            return reject(not_job)
         if has(SENIOR, title):
             return reject("Требуется старший специалист")
+        level = (v.experience_requirement or "").lower()
+        if has(SENIOR + r"|\b(?:director|executive|manager|mid-senior)\b", level) and not has(
+            JUNIOR + r"|entry", level
+        ):
+            return reject("Источник указывает уровень старше начинающего")
         if has(r"\bmiddle\b|мид[дл]|средний уровень", title) and not has(JUNIOR, description):
             return reject("Middle без явной доступности для начинающих")
         experience = v.experience_requirement or ""
@@ -157,7 +169,8 @@ class Matcher:
         strong = f"{title} {' '.join(v.skills)}"
         stack_units = sum(1.0 if has(SKILLS[s], strong) else 0.5 for s in found)
         stack = min(1.0, stack_units / 5)
-        exp = 1.0 if junior or intern or has(r"нет опыта|no experience", experience) else 0.45
+        entry_level = has(r"нет опыта|no experience|entry|intern|стаж|junior|graduate", experience)
+        exp = 1.0 if junior or intern or entry_level else 0.45
         if has(r"1.*3|1.*2|one.*two", experience) and not (junior or intern):
             exp = 0.4
         other = min(
