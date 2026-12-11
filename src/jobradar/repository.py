@@ -4,13 +4,16 @@ from typing import Any, Literal
 
 from sqlalchemy import (
     ColumnElement,
+    Text,
     and_,
+    cast,
     delete,
     exists,
     func,
     literal_column,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert
@@ -31,6 +34,15 @@ from jobradar.quality import fingerprint, source_rank
 from jobradar.schemas import NormalizedVacancy
 
 Sort = Literal["latest", "best"]
+Place = Literal["astana", "almaty", "kz", "remote"]
+# PostgreSQL case-insensitive regexes over location, country and work format (no \b in PG).
+PLACE_PATTERNS: dict[str, str] = {
+    "astana": "astana|астан|нур.?султан|nur.?sultan",
+    "almaty": "almaty|алмат",
+    "kz": "kazakhstan|казахстан|astana|астан|нур.?султан|nur.?sultan|almaty|алмат|"
+    "shymkent|шымкент|karaganda|караганд",
+    "remote": "remote|удал[её]н|дистанц|worldwide|anywhere",
+}
 
 
 @dataclass(frozen=True)
@@ -44,6 +56,27 @@ class Stored:
 class Repository:
     def __init__(self, db: Database, settings: Settings):
         self.db, self.settings = db, settings
+
+    async def consume_web_login(self, nonce: str, expires: int, now: int) -> bool:
+        key = "web_login_tokens_used"
+        async with self.db.sessions() as session, session.begin():
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 71924006})
+            row = await session.get(ApplicationSetting, key)
+            used = {
+                k: v
+                for k, v in (row.value if row else {}).items()
+                if isinstance(v, int) and v > now
+            }
+            if nonce in used or expires <= now:
+                return False
+            used[nonce] = expires
+            statement = insert(ApplicationSetting).values(key=key, value=used, updated_at=utcnow())
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["key"], set_={"value": used, "updated_at": utcnow()}
+                )
+            )
+        return True
 
     async def setting(self, key: str, default: Any = None) -> Any:
         async with self.db.sessions() as session:
@@ -207,6 +240,10 @@ class Repository:
             filters.append(Notification.status == status)
         return exists(select(Notification.id).where(*filters).correlate(Vacancy))
 
+    def seen(self) -> ColumnElement[bool]:
+        """The owner already saw this posting: any view or a delivered notification."""
+        return or_(self.group_viewed(), self.group_notified("sent"))
+
     async def listing(
         self,
         limit: int = 5,
@@ -214,14 +251,27 @@ class Repository:
         minimum: int | None = None,
         keyword: str | None = None,
         sort: Sort = "latest",
+        *,
+        place: Place | None = None,
+        unseen: bool = False,
     ) -> tuple[list[Vacancy], int]:
         filters = list(self.eligible(minimum))
+        if place:
+            where = func.concat_ws(
+                " ", Vacancy.location, Vacancy.country, Vacancy.employment_format
+            )
+            filters.append(where.regexp_match(PLACE_PATTERNS[place], "i"))
+        if unseen:
+            filters.append(~self.seen())
         if keyword:
             literal = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{literal}%"
             filters.append(
                 or_(
-                    Vacancy.title.ilike(f"%{literal}%", escape="\\"),
-                    Vacancy.description.ilike(f"%{literal}%", escape="\\"),
+                    Vacancy.title.ilike(pattern, escape="\\"),
+                    Vacancy.description.ilike(pattern, escape="\\"),
+                    Vacancy.company.ilike(pattern, escape="\\"),
+                    cast(Vacancy.skills, Text).ilike(pattern, escape="\\"),
                 )
             )
         recent = func.coalesce(Vacancy.published_at, Vacancy.collected_at).desc()
@@ -278,11 +328,101 @@ class Repository:
             session.add(VacancyView(vacancy_id=vacancy_id, view_type="saved", viewed_at=utcnow()))
             return True
 
-    async def hide(self, vacancy_id: int) -> None:
+    async def mark(self, vacancy_id: int, view_type: str) -> None:
+        """Record a view of an existing vacancy; LookupError if it is gone."""
         async with self.db.sessions() as session:
             if await session.get(Vacancy, vacancy_id) is None:
                 raise LookupError("Vacancy not found")
-        await self.view(vacancy_id, "hidden")
+        await self.view(vacancy_id, view_type)
+
+    async def hide(self, vacancy_id: int) -> None:
+        await self.mark(vacancy_id, "hidden")
+
+    async def unmark(self, vacancy_id: int, view_type: str) -> None:
+        async with self.db.sessions() as session, session.begin():
+            if await session.get(Vacancy, vacancy_id) is None:
+                raise LookupError("Vacancy not found")
+            await session.execute(
+                delete(VacancyView).where(
+                    VacancyView.vacancy_id == vacancy_id, VacancyView.view_type == view_type
+                )
+            )
+
+    async def set_saved(self, vacancy_id: int, saved: bool) -> bool:
+        """Idempotent save/unsave (the web UI must not flip state on a double click)."""
+        if saved:
+            await self.mark(vacancy_id, "saved")
+        else:
+            await self.unmark(vacancy_id, "saved")
+        return saved
+
+    async def set_hidden(self, vacancy_id: int, hidden: bool) -> bool:
+        if hidden:
+            await self.hide(vacancy_id)
+        else:
+            await self.unmark(vacancy_id, "hidden")
+        return hidden
+
+    async def marked(
+        self, view_type: str, limit: int = 20, offset: int = 0
+    ) -> tuple[list[Vacancy], int]:
+        """Saved or hidden vacancies, most recently marked first (closed ones included)."""
+        joined = (VacancyView.vacancy_id == Vacancy.id, VacancyView.view_type == view_type)
+        async with self.db.sessions() as session:
+            total = await session.scalar(
+                select(func.count(VacancyView.id)).where(VacancyView.view_type == view_type)
+            )
+            rows = await session.scalars(
+                select(Vacancy)
+                .join(VacancyView, and_(*joined))
+                .order_by(VacancyView.viewed_at.desc(), Vacancy.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+            return list(rows), total or 0
+
+    async def annotations(self, rows: list[Vacancy]) -> dict[int, dict[str, Any]]:
+        """Per-row saved/hidden/seen flags and other copies, in a fixed number of queries."""
+        ids = [v.id for v in rows]
+        result: dict[int, dict[str, Any]] = {
+            i: {"saved": False, "hidden": False, "seen": False, "also": []} for i in ids
+        }
+        if not ids:
+            return result
+        async with self.db.sessions() as session:
+            marks = await session.execute(
+                select(VacancyView.vacancy_id, VacancyView.view_type).where(
+                    VacancyView.vacancy_id.in_(ids),
+                    VacancyView.view_type.in_(("saved", "hidden")),
+                )
+            )
+            for vacancy_id, view_type in marks:
+                result[vacancy_id][view_type] = True
+            for vacancy_id in await session.scalars(
+                select(Vacancy.id).where(Vacancy.id.in_(ids), self.seen())
+            ):
+                result[vacancy_id]["seen"] = True
+            prints = {v.fingerprint for v in rows if v.fingerprint}
+            copies = (
+                list(
+                    await session.scalars(
+                        select(Vacancy)
+                        .where(Vacancy.fingerprint.in_(prints), Vacancy.is_active.is_(True))
+                        .order_by(Vacancy.source_rank, Vacancy.id)
+                    )
+                )
+                if prints
+                else []
+            )
+        for v in rows:
+            result[v.id]["also"] = [
+                other
+                for other in copies
+                if other.fingerprint == v.fingerprint
+                and other.id != v.id
+                and (other.source != v.source or v.source == "telegram")
+            ][:3]
+        return result
 
     async def saved(self, limit: int = 10) -> list[Vacancy]:
         async with self.db.sessions() as session:

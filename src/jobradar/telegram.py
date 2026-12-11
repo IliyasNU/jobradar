@@ -32,6 +32,7 @@ from jobradar.notifications import DeliveryError
 from jobradar.quality import source_home, source_label
 from jobradar.repository import Repository
 from jobradar.scheduling import next_window
+from jobradar.web import LOGIN_TTL_SECONDS, issue_login_token
 
 log = logging.getLogger(__name__)
 COMMANDS = {
@@ -41,6 +42,7 @@ COMMANDS = {
     "best": "Лучшие совпадения",
     "search": "Поиск: /search fastapi",
     "saved": "Избранное",
+    "web": "Веб-версия: ссылка для входа",
     "stats": "Статистика",
     "pause": "Пауза уведомлений",
     "resume": "Включить уведомления",
@@ -274,6 +276,18 @@ class Commands:
             for vacancy in rows:
                 await self.sender.send(vacancy)
                 await self.repo.view(vacancy.id, "manual")
+            return
+        if command == "web":
+            settings = self.repo.settings
+            token = issue_login_token(settings.admin_api_key.get_secret_value())
+            link = f"{settings.web_url.rstrip('/')}/#login={token}"
+            await self.sender.send_text(
+                "🌐 <b>Веб-версия JobRadar</b>\n\n"
+                "1. Откройте SSH-туннель к VPS (команда в docs/VPS_STATUS.md).\n"
+                "2. Скопируйте ссылку в браузер. Она одноразовая и действует "
+                f"{LOGIN_TTL_SECONDS // 60} минут:\n\n<code>{escape(link)}</code>\n\n"
+                "Вход сохранится в браузере на 7 дней. Ссылку никому не пересылайте."
+            )
             return
         if command == "saved":
             rows = await self.repo.saved(limit=10)

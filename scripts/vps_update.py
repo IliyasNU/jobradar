@@ -45,6 +45,8 @@ REQUIRED = [
     "src/jobradar/quality.py",
     "migrations/versions/c4e2a9f1b7d3_source_quality.py",
     "scripts/vps_update_remote.sh",
+    "src/jobradar/web.py",
+    "src/jobradar/static/app.js",
 ]
 
 
