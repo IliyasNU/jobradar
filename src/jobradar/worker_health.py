@@ -1,24 +1,34 @@
 import asyncio
-from datetime import datetime, timedelta
+import json
+import os
+from datetime import UTC, datetime, timedelta
 
-from jobradar.config import get_settings
-from jobradar.db import Database
-from jobradar.models import ApplicationSetting, utcnow
+import asyncpg
+from dotenv import load_dotenv
 
 
 async def check() -> None:
-    settings = get_settings()
-    db = Database(settings)
+    # A health probe must not import the bot, ORM, or the application's settings graph.
+    load_dotenv()
+    dsn = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://", 1)
+    max_age = int(os.environ.get("WORKER_HEALTH_MAX_AGE_SECONDS", "300"))
+    connection = await asyncpg.connect(dsn, timeout=5, command_timeout=5)
     try:
-        async with db.sessions() as session:
-            row = await session.get(ApplicationSetting, "worker_heartbeat")
-            if not row or utcnow() - datetime.fromisoformat(row.value) > timedelta(
-                seconds=settings.worker_health_max_age_seconds,
-            ):
-                raise SystemExit(1)
+        raw = await connection.fetchval(
+            "SELECT value FROM application_settings WHERE key = $1",
+            "worker_heartbeat",
+        )
+        value = json.loads(raw) if raw else None
+        if not value or datetime.now(UTC) - datetime.fromisoformat(value) > timedelta(
+            seconds=max_age
+        ):
+            raise SystemExit(1)
     finally:
-        await db.close()
+        await connection.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(check())
+    try:
+        asyncio.run(check())
+    except Exception:
+        raise SystemExit(1) from None
