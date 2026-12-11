@@ -110,7 +110,7 @@ Docker image уже содержит optional Telegram reader. На host extra �
 
 ### Карьерные доски компаний
 
-Список `company_boards` в `config/sources.json` изначально пуст. Поддерживаются официальные публичные APIs Greenhouse, Lever и Ashby. Добавляйте только известные board IDs из действительных карьерных страниц компаний.
+В `company_boards` в `config/sources.json` подключены проверенные Greenhouse-доски Canonical, Binance и Xometry Europe. Поддерживаются официальные публичные APIs Greenhouse, Lever и Ashby. Добавляйте только известные board IDs из действительных карьерных страниц компаний. Текущая проверенная конфигурация и ограничения: [SOURCES.md](SOURCES.md).
 
 Форма записи, **не включённый пример компании**:
 

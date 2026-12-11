@@ -2,14 +2,28 @@
   "headhunter_enabled": true,
   "telegram_channels": [
     "workitkz", "ml_jobs_kz", "devkz_jobs", "it_jobs_kz",
-    "remote_job_it_geeklink", "python_django_job"
+    "remote_job_it_geeklink", "python_django_job",
+    "astana_hub", "kolesa_group", "devs_kz", "kz_bi_jobs",
+    "jobkz_1", "jobforjunior", "forpython"
   ],
-  "company_boards": [],
+  "company_boards": [
+    {"kind": "greenhouse", "board": "canonical", "company": "Canonical"},
+    {"kind": "greenhouse", "board": "binance", "company": "Binance"},
+    {"kind": "greenhouse", "board": "xometryeurope", "company": "Xometry Europe"}
+  ],
   "linkedin_search_enabled": false,
   "linkedin_queries": [
     "junior Python backend Kazakhstan",
     "software engineering intern Kazakhstan",
     "Python developer Astana",
-    "AI engineering intern Kazakhstan"
+    "AI engineering intern Kazakhstan",
+    "junior Python developer Almaty",
+    "backend intern Astana",
+    "graduate software engineer Kazakhstan",
+    "Python developer worldwide remote",
+    "Kolesa Group intern Kazakhstan",
+    "EPAM Python internship Kazakhstan",
+    "inDrive junior backend Kazakhstan",
+    "Astana Hub Python internship"
   ]
 }
