@@ -21,6 +21,12 @@ from jobradar.search import SearchConfig
         ("Junior Python", "#реклама Скидка 50% на буткемп", "telegram", "Реклама"),
         ("Дайджест IT-событий недели", "Митап в Астане", "telegram", "Новость"),
         ("Python developer", "#news #meetup Python Astana", "telegram", "Новость"),
+        (
+            "AI Research Intern",
+            "🔴 Ask Me Anything Session #39\nGuest: AI Research Intern",
+            "telegram",
+            "Новость",
+        ),
         ("Junior Python Developer [closed]", "FastAPI", "greenhouse:x", "закрыта"),
         ("Junior Python Developer", "UPD: вакансия закрыта, спасибо", "telegram", "закрыта"),
         ("AI Trainer (Python)", "Remote contract", "himalayas", "разметка"),

@@ -9,7 +9,7 @@ AI_DOMAIN = (
     r"(?:анализ|исследовани|исследоват\w*) данных|дата.?са[йи]ентист"
 )
 AI_TECHNICAL_ROLE = (
-    r"\b(?:engineer|developer|scientist|research\w*|intern\w*|trainee|graduate)\b|"
+    r"\b(?:engineer|developer|scientist|research\w*|intern(?:s|ship)?|trainee|graduate)\b|"
     r"инженер|разработчик|исследоват|стаж[её]р|стажиров"
 )
 
