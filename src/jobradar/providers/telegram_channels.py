@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from jobradar.config import Settings
 from jobradar.providers.hh import CooldownStore, ProviderCooldown, ProviderError
 from jobradar.quality import detect_location
+from jobradar.roles import is_ai_data_role
 from jobradar.schemas import NormalizedVacancy
 
 log = logging.getLogger(__name__)
@@ -76,9 +77,9 @@ def pick_title(lines: list[str]) -> str | None:
     """Choose the line that names the role, preferring explicit labels over prose."""
     for line in lines[:20]:
         labelled = LABELLED_ROLE.match(line)
-        if labelled and ROLE.search(labelled.group(1)):
+        if labelled and (ROLE.search(labelled.group(1)) or is_ai_data_role(labelled.group(1))):
             return labelled.group(1).strip()
-    candidates = [line for line in lines[:30] if ROLE.search(line)]
+    candidates = [line for line in lines[:30] if ROLE.search(line) or is_ai_data_role(line)]
     if not candidates:
         return None
     concise = [line for line in candidates if len(line) <= 120 and not INTRO.match(line)]

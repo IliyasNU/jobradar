@@ -28,6 +28,24 @@ def post(text=TEXT, message_id=5, date=None, username="python_jobs"):
     )
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Data Science Intern",
+        "Junior Data Scientist",
+        "NLP Intern",
+        "Computer Vision Intern",
+        "Стажёр Data Science",
+        "Младший исследователь данных",
+    ],
+)
+def test_telegram_extracts_ai_data_role_before_stack(title):
+    row = normalize_channel_post(
+        post(f"Вакансия: {title}\nЛокация: Астана\nPython pandas scikit-learn statistics.")
+    )
+    assert row is not None and row.title == title and row.location == "Astana"
+
+
 def fake_client(messages=None, authorized=True):
     entity = SimpleNamespace(id=1234567890, username="python_jobs", broadcast=True)
 

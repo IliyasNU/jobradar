@@ -16,6 +16,96 @@ def test_strong_python_backend(settings, vacancy):
 @pytest.mark.parametrize(
     "title",
     [
+        "Data Science Intern",
+        "Junior Data Scientist",
+        "Machine Learning Intern",
+        "AI Research Intern",
+        "NLP Intern",
+        "Computer Vision Intern",
+        "Стажёр Data Science",
+        "Младший исследователь данных",
+        "Стажер машинное обучение",
+        "Graduate AI Engineer",
+        "Entry-level ML Engineer",
+    ],
+)
+def test_entry_ai_ds_without_backend_stack(settings, vacancy, title):
+    v = vacancy.model_copy(
+        update={
+            "title": title,
+            "experience_requirement": None,
+            "description": "Python, pandas, NumPy, scikit-learn and statistics. Mentorship.",
+            "skills": ["Python", "pandas", "NumPy", "scikit-learn", "Statistics"],
+        }
+    )
+    match = Matcher(settings, SearchConfig()).evaluate(v)
+    assert match.eligible and match.score >= 70
+    assert "ML/AI/Data Science" in match.reason and "pandas" in match.skills
+    assert "FastAPI" not in match.skills
+
+
+@pytest.mark.parametrize(
+    "title,experience,description,location,country",
+    [
+        ("Senior Data Scientist", None, "Python pandas statistics", "Astana", "Kazakhstan"),
+        ("Data Scientist", "Mid-Senior", "Python pandas statistics", "Astana", "Kazakhstan"),
+        ("Data Scientist", None, "Python pandas statistics", "Astana", "Kazakhstan"),
+        ("ML Intern", None, "Minimum 5 years experience. Python.", "Astana", "Kazakhstan"),
+        ("AI Trainer Intern", None, "Rate AI responses. Python", "Astana", "Kazakhstan"),
+        ("Data Science Intern", None, "Python pandas statistics. Remote US only", "Remote", None),
+        ("Data Science Intern", None, "Python pandas statistics. Remote", "Remote", None),
+    ],
+)
+def test_ai_ds_still_rejects_wrong_level_role_and_geo(
+    settings, vacancy, title, experience, description, location, country
+):
+    v = vacancy.model_copy(
+        update={
+            "title": title,
+            "experience_requirement": experience,
+            "description": description,
+            "location": location,
+            "country": country,
+            "skills": [],
+        }
+    )
+    assert not Matcher(settings, SearchConfig()).evaluate(v).eligible
+
+
+def test_data_scientist_structured_entry_and_worldwide(settings, vacancy):
+    v = vacancy.model_copy(
+        update={
+            "title": "Data Scientist",
+            "experience_requirement": "Entry-level",
+            "location": "Remote",
+            "country": None,
+            "skills": [],
+            "description": "Remote worldwide. Python pandas scikit-learn statistics. Mentorship.",
+        }
+    )
+    match = Matcher(settings, SearchConfig()).evaluate(v)
+    assert match.eligible and match.score >= settings.storage_min_score
+
+
+def test_sparse_data_science_intern_is_stored_but_not_auto_notified(settings, vacancy):
+    v = vacancy.model_copy(
+        update={
+            "title": "Data Science Intern",
+            "skills": [],
+            "description": None,
+            "experience_requirement": None,
+        }
+    )
+    match = Matcher(settings, SearchConfig()).evaluate(v)
+    assert (
+        match.eligible and settings.storage_min_score <= match.score < settings.min_relevance_score
+    )
+    assert "backend" not in match.reason and "стек: не указан" in match.reason
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
         "Python Backend Intern",
         "Software Engineering Intern",
         "Junior AI Engineer",
