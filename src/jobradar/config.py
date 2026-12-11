@@ -24,6 +24,15 @@ DEFAULT_QUERIES = [
     "Python начинающий",
     "Backend стажировка",
     "Младший разработчик Python",
+    "Data Science Intern",
+    "Junior Data Scientist",
+    "Machine Learning Intern",
+    "AI Research Intern",
+    "NLP Intern",
+    "Computer Vision Intern",
+    "Стажер Data Science",
+    "Младший исследователь данных",
+    "Стажер машинное обучение",
 ]
 
 

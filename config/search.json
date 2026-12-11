@@ -1,12 +1,43 @@
 {
   "queries": [
-    "Python Backend", "Junior Python Developer", "Python Developer Intern",
-    "Backend Developer Junior", "Software Engineer Intern", "Junior Software Engineer",
-    "FastAPI Developer", "Junior Full Stack Python", "AI Engineer Intern",
-    "ML Engineer Intern", "Data Engineer Junior", "Python стажёр", "Python стажер",
-    "Python начинающий", "Backend стажировка", "Младший разработчик Python"
+    "Python Backend",
+    "Junior Python Developer",
+    "Python Developer Intern",
+    "Backend Developer Junior",
+    "Software Engineer Intern",
+    "Junior Software Engineer",
+    "FastAPI Developer",
+    "Junior Full Stack Python",
+    "AI Engineer Intern",
+    "ML Engineer Intern",
+    "Data Engineer Junior",
+    "Python стажёр",
+    "Python стажер",
+    "Python начинающий",
+    "Backend стажировка",
+    "Младший разработчик Python",
+    "Data Science Intern",
+    "Junior Data Scientist",
+    "Machine Learning Intern",
+    "AI Research Intern",
+    "NLP Intern",
+    "Computer Vision Intern",
+    "Стажер Data Science",
+    "Младший исследователь данных",
+    "Стажер машинное обучение"
   ],
-  "areas": ["159"],
-  "experience": ["noExperience", "between1And3"],
-  "weights": {"role": 35, "stack": 25, "experience": 20, "location": 15, "other": 5}
+  "areas": [
+    "159"
+  ],
+  "experience": [
+    "noExperience",
+    "between1And3"
+  ],
+  "weights": {
+    "role": 35,
+    "stack": 25,
+    "experience": 20,
+    "location": 15,
+    "other": 5
+  }
 }

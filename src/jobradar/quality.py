@@ -93,6 +93,7 @@ NEWS = (
 NEWS_TITLE = (
     r"^\W*(?:новост|news\b|дайджест|digest\b|анонс\b|митап|meetup\b|конференци|conference\b|"
     r"хакатон|hackathon\b|вебинар|webinar\b|ивент\b|мероприяти|итоги\b|поздравля|"
+    r"ask me anything\b|ama\s+(?:session\b|#)|"
     r"приглашаем (?:на|вас на) (?:митап|встреч|конференц|вебинар|мероприят))"
 )
 CLOSED = (
@@ -131,7 +132,10 @@ def non_vacancy_reason(title: str, description: str | None, source: str = "") ->
         return "Разовая разметка/обучение моделей, не инженерная вакансия"
     if _has(RESUME, title) or (unstructured and (_has(RESUME, head) or _has(RESUME, hashtags))):
         return "Резюме или поиск работы, не вакансия"
-    if _has(NEWS_TITLE, title) or (unstructured and _has(NEWS, hashtags)):
+    intro = text.splitlines()[0] if text else ""
+    if _has(NEWS_TITLE, title) or (
+        unstructured and (_has(NEWS, hashtags) or _has(NEWS_TITLE, intro))
+    ):
         return "Новость или мероприятие, не вакансия"
     if unstructured and (_has(ADVERT, head) or _has(ADVERT, hashtags)):
         return "Реклама или платный курс, не вакансия"
