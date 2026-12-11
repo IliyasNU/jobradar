@@ -126,13 +126,18 @@ Docker image уже содержит optional Telegram reader. На host extra �
 
 ### LinkedIn через поисковый индекс
 
-Добавьте `BRAVE_SEARCH_API_KEY` в `.env`, затем в `config/sources.json` установите `linkedin_search_enabled=true` и проверьте `linkedin_queries`. Для ключа нужен аккаунт [Brave Search API](https://api-dashboard.search.brave.com/documentation/services/web-search); тариф может требовать оплаты. По умолчанию источник выключен, ключ отсутствует.
+Добавьте `BRAVE_SEARCH_API_KEY` в `.env`, затем в `config/sources.json` установите `linkedin_search_enabled=true` и проверьте `linkedin_queries`. В текущей конфигурации флаг включён; без ключа источник не создаётся. Для ключа нужен аккаунт [Brave Search API](https://api-dashboard.search.brave.com/documentation/services/web-search).
 
 ```dotenv
 BRAVE_SEARCH_API_KEY=YOUR_BRAVE_SEARCH_API_KEY
+BRAVE_REQUEST_LIMIT=800
+BRAVE_COLLECTION_INTERVAL_HOURS=24
+BRAVE_SEARCH_MAX_PAGES=1
 ```
 
 Сервис обращается к официальному поисковому API, а не скачивает LinkedIn. Он видит только публичные индексируемые ссылки/snippets, без гарантии полноты и актуальности вакансии. Даже повторно найденная ссылка может вести на закрытую позицию. Дата индекса не становится датой публикации.
+
+После изменения `.env` пересоздайте API/worker через штатное обновление. Обычный `docker compose restart` не перечитывает переменные окружения. Расход и время следующего LinkedIn-сбора доступны в защищённом `/api/v1/sources`; краткий счётчик — в `/sources` бота. Сбор остальных источников остаётся ежечасным. Лимит Brave общий для всех экземпляров с этой БД; дополнительные базы и другие приложения с тем же ключом в этот счётчик не входят. Не удаляйте `application_settings.brave_request_budget` и не заменяйте рабочую БД пустой для сброса лимита.
 
 После добавления ключа пересоздайте api/worker, как для изменения любой переменной `.env`. В `/sources` и `/api/v1/sources` проверяйте, что настройка действительно включена и ключ распознан.
 

@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     telegram_api_hash: SecretStr | None = None
     telegram_session: SecretStr | None = None
     brave_search_api_key: SecretStr | None = None
+    brave_request_limit: int = Field(default=800, ge=1, le=800)
+    brave_collection_interval_hours: int = Field(default=24, ge=24, le=168)
+    brave_search_max_pages: int = Field(default=1, ge=1, le=3)
     hh_user_agent: str = "JobRadar/0.1 (personal vacancy discovery)"
     hh_access_token: SecretStr | None = None
     hh_per_page: int = Field(default=50, ge=1, le=100)

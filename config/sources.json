@@ -11,7 +11,7 @@
     {"kind": "greenhouse", "board": "binance", "company": "Binance"},
     {"kind": "greenhouse", "board": "xometryeurope", "company": "Xometry Europe"}
   ],
-  "linkedin_search_enabled": false,
+  "linkedin_search_enabled": true,
   "linkedin_queries": [
     "junior Python backend Kazakhstan",
     "software engineering intern Kazakhstan",

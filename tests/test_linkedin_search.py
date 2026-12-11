@@ -32,6 +32,14 @@ def page(results=None, more=False):
 
 def provider(settings, handler, queries=None, cooldown_store=None, **kwargs):
     settings.brave_search_api_key = SecretStr("unit-test-api-key")
+    kwargs.setdefault("max_pages", 3)
+    kwargs.setdefault(
+        "budget",
+        SimpleNamespace(
+            reserve_request=AsyncMock(return_value=None),
+            claim_collection=AsyncMock(return_value=None),
+        ),
+    )
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
     return LinkedInSearchProvider(
         client,
@@ -316,3 +324,66 @@ async def test_custom_freshness_is_index_filter_not_publication(settings):
     async with value.client:
         row = [v async for v in value.collect()][0]
     assert row.published_at is None
+
+
+async def test_collection_not_due_does_not_spend_requests(settings):
+    handler = MockHTTP()
+    value = provider(settings, handler)
+    value.budget.claim_collection.return_value = datetime.now(UTC) + timedelta(hours=24)
+    async with value.client:
+        assert [v async for v in value.collect()] == []
+    assert handler.calls == 0
+    value.budget.reserve_request.assert_not_awaited()
+
+
+async def test_budget_counts_every_retry_then_blocks_http(settings):
+    handler = MockHTTP(httpx.Response(503))
+    value = provider(settings, handler)
+    retry_at = datetime.now(UTC) + timedelta(days=31)
+    value.budget.reserve_request.side_effect = [None, None, retry_at]
+    async with value.client:
+        with pytest.raises(LinkedInSearchCooldown) as exc:
+            _ = [v async for v in value.collect()]
+    assert handler.calls == 2 and exc.value.retry_at == retry_at
+    assert value.budget.reserve_request.await_count == 3
+
+
+async def test_refresh_shares_collection_request_budget(settings):
+    handler = MockHTTP(httpx.Response(200, json=page([result()])))
+    value = provider(settings, handler)
+    retry_at = datetime.now(UTC) + timedelta(days=31)
+    value.budget.reserve_request.side_effect = [None, retry_at]
+    async with value.client:
+        assert len([v async for v in value.collect()]) == 1
+        with pytest.raises(LinkedInSearchCooldown):
+            await value.refresh("123456")
+    assert handler.calls == 1
+
+
+async def test_budget_database_failure_blocks_http(settings):
+    handler = MockHTTP()
+    value = provider(settings, handler)
+    value.budget.reserve_request.side_effect = RuntimeError("database unavailable")
+    async with value.client:
+        with pytest.raises(RuntimeError):
+            await value.refresh("123456")
+    assert handler.calls == 0
+
+
+async def test_missing_budget_fails_closed(settings):
+    handler = MockHTTP()
+    value = provider(settings, handler, budget=None)
+    async with value.client:
+        with pytest.raises(ProviderError, match="persistent request budget"):
+            _ = [v async for v in value.collect()]
+        with pytest.raises(ProviderError, match="persistent request budget"):
+            await value.refresh("123456")
+    assert handler.calls == 0
+
+
+async def test_production_default_uses_one_page(settings):
+    handler = MockHTTP(httpx.Response(200, json=page([result()], more=True)))
+    value = provider(settings, handler, max_pages=None)
+    async with value.client:
+        assert len([v async for v in value.collect()]) == 1
+    assert handler.calls == 1

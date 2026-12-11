@@ -12,7 +12,7 @@
 | Telegram: новые посты | Bot API `channel_post` и изменения постов | Добавить бота в каждый разрешённый канал |
 | Telegram: история каналов | Официальный Telegram API через Telethon, существующая пользовательская сессия | Собственные `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_SESSION` |
 | Карьерные страницы компаний | Официальные публичные Greenhouse, Lever и Ashby APIs | Список конкретных `kind`, `board`, `company` в `config/sources.json` |
-| LinkedIn | Поиск публичных ссылок через Brave Web Search API | `BRAVE_SEARCH_API_KEY` и `linkedin_search_enabled=true`; по умолчанию выключен |
+| LinkedIn | Поиск публичных ссылок через Brave Web Search API | `BRAVE_SEARCH_API_KEY` и `linkedin_search_enabled=true`; счётчик расхода в `/sources` |
 
 **Реализованный адаптер не означает, что источник уже подключён.** На VPS проверены 13 Telegram-каналов и API Canonical, Binance, Xometry Europe. Фактический список, результаты сбора и ограничения Astana Hub/LinkedIn/HH: [docs/SOURCES.md](docs/SOURCES.md). Telegram-токен бота не даёт доступ к истории чужих каналов, HeadHunter или LinkedIn. Необходимые разрешения и credentials настраиваются отдельно.
 
@@ -59,6 +59,8 @@
 ### LinkedIn
 
 Адаптер обращается к [официальному Brave Web Search API](https://api-dashboard.search.brave.com/documentation/services/web-search) с запросами из `linkedin_queries`. Он не входит в LinkedIn и не скачивает страницы LinkedIn. Нужен отдельный ключ Brave; тариф и лимиты выбранного плана могут требовать оплаты. Без ключа и явного включения поиск не выполняется.
+
+По умолчанию LinkedIn собирается раз в 24 часа, по одной странице на запрос: 12 запросов конфигурации дают до 372 плановых обращений за 31 день. Все попытки, включая сетевые ошибки, повторы и обновления вакансий перед отправкой, заранее резервируются в PostgreSQL. Общий предел `BRAVE_REQUEST_LIMIT=800` за скользящие 31 день переживает перезапуски и действует совместно для API и worker. При достижении предела новые обращения блокируются до освобождения квоты; недоступный/повреждённый счётчик также блокирует запросы. Остальные источники продолжают работу. Подробности: [docs/SOURCES.md](docs/SOURCES.md).
 
 Результат содержит ссылку и доступный поисковый snippet. Это **не полное описание и не подтверждение, что вакансия открыта**. Дата индекса не используется как дата публикации вакансии. Такие результаты сохраняются с источником `linkedin_search`, а неопределённость отражается в данных/уведомлении. Поиск не гарантирует охват всех вакансий LinkedIn. [LinkedIn Job Posting API](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview) — отдельный ограниченный партнёрский интерфейс публикации, не универсальный API поиска для этого приложения.
 

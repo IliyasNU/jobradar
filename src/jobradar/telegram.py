@@ -196,12 +196,17 @@ class Commands:
                 if status["telegram"]["account_reader_configured"]
                 else "нужна сессия аккаунта; bot token читает только добавленные каналы"
             )
+            linkedin = status["linkedin"]
+            budget = linkedin["budget"]
+            linkedin_ready = linkedin["enabled"] and linkedin["search_key_configured"]
             await self.sender.send_text(
                 f"📡 Telegram: {escape(channels) or 'список пуст'}\nЧтение истории: {reader}\n"
                 f"Компаний: {len(status['companies'])}\n"
                 f"HeadHunter: {'включён' if status['headhunter']['enabled'] else 'выключен'}\n"
                 f"LinkedIn через поисковый API: "
-                f"{'включён' if status['linkedin']['enabled'] else 'не настроен'}\n"
+                f"{'включён' if linkedin_ready else 'не настроен'}\n"
+                f"Brave: {budget['requests_reserved']}/{budget['request_limit']} запросов "
+                f"за 31 день; сбор раз в {budget['collection_interval_hours']} ч.\n"
                 "Список каналов сохраняется в БД. Настройка сессии — в локальной инструкции."
             )
             return

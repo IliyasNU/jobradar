@@ -9,6 +9,7 @@ from jobradar.config import Settings
 from jobradar.matching import Matcher
 from jobradar.models import Vacancy, utcnow
 from jobradar.providers import VacancyProvider
+from jobradar.providers.brave_budget import BraveBudget
 from jobradar.providers.hh import HeadHunterProvider, ProviderError
 from jobradar.repository import Repository
 from jobradar.schemas import NormalizedVacancy
@@ -25,6 +26,7 @@ class ProviderRegistry:
         self.client, self.settings, self.search, self.repo = client, settings, search, repo
         self.providers: dict[str, VacancyProvider] = {}
         self.last_results: dict[str, dict] = {}
+        self.brave_budget = BraveBudget(repo, settings)
 
     async def channels(self) -> list[str]:
         configured = load_sources(self.settings.sources_config).telegram_channels
@@ -86,6 +88,7 @@ class ProviderRegistry:
                 self.settings,
                 config.linkedin_queries,
                 cooldown_store=self.repo,
+                budget=self.brave_budget,
             )
         self.providers = result
 
@@ -113,6 +116,7 @@ class ProviderRegistry:
                 "enabled": config.linkedin_search_enabled,
                 "search_key_configured": bool(self.settings.brave_search_api_key),
                 "mode": "public web index; availability not verified",
+                "budget": await self.brave_budget.status(),
             },
             "last_collection": await self.repo.setting("source_results", {}),
         }

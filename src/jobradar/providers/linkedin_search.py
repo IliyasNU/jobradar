@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from jobradar.config import Settings
+from jobradar.providers.brave_budget import BraveBudget
 from jobradar.providers.hh import (
     CooldownStore,
     ProviderCooldown,
@@ -32,6 +33,7 @@ SITE_QUERY = "site:linkedin.com/jobs/view/"
 class LinkedInSearchCooldown(ProviderCooldown):
     def __init__(self, retry_at: datetime):
         super().__init__(retry_at)
+        self.args = ("LinkedIn search deferred by request budget or upstream cooldown",)
 
 
 class SearchResult(BaseModel):
@@ -86,9 +88,11 @@ class LinkedInSearchProvider:
         queries: list[str],
         cooldown_store: CooldownStore | None = None,
         *,
-        max_pages: int = 3,
+        max_pages: int | None = None,
+        budget: BraveBudget | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
+        max_pages = settings.brave_search_max_pages if max_pages is None else max_pages
         if not 1 <= max_pages <= 3:
             raise ValueError("LinkedIn search max_pages must be between 1 and 3")
         if not queries or any(not q.strip() or len(q) > 350 for q in queries):
@@ -97,6 +101,7 @@ class LinkedInSearchProvider:
         self.queries = list(dict.fromkeys(q.strip() for q in queries))
         self.cooldown_store, self.max_pages, self.sleep = cooldown_store, max_pages, sleep
         self.retry_at: datetime | None = None
+        self.budget = budget
 
     async def _check_cooldown(self) -> None:
         if self.cooldown_store:
@@ -143,8 +148,12 @@ class LinkedInSearchProvider:
             "Accept": "application/json",
         }
         for attempt in range(self.settings.http_attempts):
-            # Conservative per-instance pacing; service-level quota still depends on the plan.
             await self.sleep(1.0)
+            if self.budget is None:
+                raise ProviderError("Brave Search persistent request budget is not configured")
+            retry_at = await self.budget.reserve_request()
+            if retry_at:
+                raise LinkedInSearchCooldown(retry_at)
             try:
                 response = await self.client.get(
                     BRAVE_ENDPOINT,
@@ -222,6 +231,13 @@ class LinkedInSearchProvider:
         )
 
     async def collect(self) -> AsyncIterator[NormalizedVacancy]:
+        if not self.settings.brave_search_api_key:
+            raise ProviderError("Brave Search API key is not configured")
+        if self.budget is None:
+            raise ProviderError("Brave Search persistent request budget is not configured")
+        await self._check_cooldown()
+        if await self.budget.claim_collection():
+            return
         seen: set[str] = set()
         for query in self.queries:
             for offset in range(self.max_pages):
