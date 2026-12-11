@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>JobRadar</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div id="boot" class="boot" aria-live="polite">Загрузка…</div>
+
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card" autocomplete="on" novalidate>
+      <img src="/static/icon.svg" alt="" width="56" height="56">
+      <h1>JobRadar</h1>
+      <p class="muted">Личный поиск первой IT-работы. Доступ только у владельца.</p>
+      <label for="login-key">Ключ доступа</label>
+      <input id="login-key" name="password" type="password" autocomplete="current-password"
+             required minlength="1" maxlength="500" spellcheck="false">
+      <p class="hint">Проще всего войти по ссылке: отправьте боту команду <b>/web</b>.
+        Либо введите значение <code>ADMIN_API_KEY</code> из серверного <code>.env</code>.</p>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button type="submit" class="btn primary wide">Войти</button>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <header class="top">
+      <div class="brand">
+        <img src="/static/icon.svg" alt="" width="32" height="32">
+        <span>JobRadar</span>
+      </div>
+      <div class="status" id="status">
+        <span id="worker-pill" class="pill">…</span>
+        <button id="pause-toggle" class="pill pill-button" type="button" aria-pressed="false">…</button>
+        <span id="next-window" class="muted small"></span>
+      </div>
+      <button id="logout" class="btn ghost small" type="button">Выйти</button>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Разделы">
+      <button class="tab" role="tab" data-view="feed" id="tab-feed" aria-controls="view-feed">Вакансии <span class="count" data-count="feed"></span></button>
+      <button class="tab" role="tab" data-view="saved" id="tab-saved" aria-controls="view-saved">Избранное <span class="count" data-count="saved"></span></button>
+      <button class="tab" role="tab" data-view="hidden" id="tab-hidden" aria-controls="view-hidden">Скрытые <span class="count" data-count="hidden"></span></button>
+      <button class="tab" role="tab" data-view="sources" id="tab-sources" aria-controls="view-sources">Источники</button>
+    </nav>
+
+    <section id="view-feed" class="view" role="tabpanel" aria-labelledby="tab-feed" hidden>
+      <form id="filters" class="filters" role="search">
+        <input id="q" type="search" placeholder="Поиск: fastapi, стажировка, Django…" maxlength="60"
+               aria-label="Поиск по названию и описанию" autocomplete="off">
+        <div class="segmented" role="radiogroup" aria-label="Сортировка">
+          <button type="button" data-sort="best" role="radio">Лучшие</button>
+          <button type="button" data-sort="latest" role="radio">Свежие</button>
+        </div>
+        <div class="chips" role="radiogroup" aria-label="Где">
+          <button type="button" data-place="" role="radio">Везде</button>
+          <button type="button" data-place="astana" role="radio">Астана</button>
+          <button type="button" data-place="almaty" role="radio">Алматы</button>
+          <button type="button" data-place="kz" role="radio">Казахстан</button>
+          <button type="button" data-place="remote" role="radio">Удалённо</button>
+        </div>
+        <label class="inline">Совпадение от
+          <select id="min-score" aria-label="Минимальное совпадение"></select>
+        </label>
+        <label class="inline check"><input id="unseen" type="checkbox"> Только новые</label>
+        <button id="random" type="button" class="btn small">🎲 Случайная</button>
+      </form>
+      <div id="random-slot"></div>
+      <p id="feed-summary" class="summary" aria-live="polite"></p>
+      <div id="feed-list" class="list"></div>
+      <button id="feed-more" type="button" class="btn wide" hidden>Показать ещё</button>
+    </section>
+
+    <section id="view-saved" class="view" role="tabpanel" aria-labelledby="tab-saved" hidden>
+      <p id="saved-summary" class="summary"></p>
+      <div id="saved-list" class="list"></div>
+      <button id="saved-more" type="button" class="btn wide" hidden>Показать ещё</button>
+    </section>
+
+    <section id="view-hidden" class="view" role="tabpanel" aria-labelledby="tab-hidden" hidden>
+      <p id="hidden-summary" class="summary"></p>
+      <div id="hidden-list" class="list"></div>
+      <button id="hidden-more" type="button" class="btn wide" hidden>Показать ещё</button>
+    </section>
+
+    <section id="view-sources" class="view" role="tabpanel" aria-labelledby="tab-sources" hidden>
+      <div id="kpis" class="kpis"></div>
+      <div class="grid2">
+        <article class="panel">
+          <h2>Сбор вакансий</h2>
+          <p id="collect-info" class="muted"></p>
+          <button id="collect" type="button" class="btn primary">Запустить сбор сейчас</button>
+          <p id="collect-result" class="result" aria-live="polite"></p>
+        </article>
+        <article class="panel">
+          <h2>LinkedIn через Brave</h2>
+          <div id="brave"></div>
+        </article>
+      </div>
+      <article class="panel">
+        <h2>Диагностика источников</h2>
+        <div class="table-wrap"><table id="health" class="table"></table></div>
+      </article>
+      <article class="panel">
+        <h2>Telegram-каналы</h2>
+        <p id="reader" class="muted"></p>
+        <ul id="channels" class="chips static"></ul>
+        <form id="channel-form" class="row">
+          <input id="channel-input" type="text" placeholder="@channel или https://t.me/channel"
+                 maxlength="100" aria-label="Канал" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn">Добавить</button>
+        </form>
+        <p id="channel-error" class="error" role="alert" hidden></p>
+      </article>
+      <article class="panel">
+        <h2>Последние сборы</h2>
+        <div class="table-wrap"><table id="runs" class="table"></table></div>
+      </article>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

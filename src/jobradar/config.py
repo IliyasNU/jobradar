@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     outbox_max_attempts: int = Field(default=5, ge=1, le=10)
     outbox_max_age_hours: int = Field(default=24, ge=1, le=72)
     worker_health_max_age_seconds: int = Field(default=300, ge=60)
+    # Address of the web version in the owner's browser (SSH tunnel by default).
+    web_url: str = Field(
+        default="http://127.0.0.1:8089",
+        max_length=200,
+        pattern=r"^https?://[A-Za-z0-9.\-\[\]:]+(?:/[A-Za-z0-9._~\-/]*)?$",
+    )
     salary_minimum: Annotated[int | None, Field(ge=0)] = None
     salary_currency: str | None = None
 

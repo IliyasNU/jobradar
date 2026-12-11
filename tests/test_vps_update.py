@@ -75,5 +75,7 @@ def test_real_checkout_packs_without_secrets(tmp_path):
     with tarfile.open(archive) as tar:
         names = tar.getnames()
     assert "migrations/versions/c4e2a9f1b7d3_source_quality.py" in names
+    for asset in ("index.html", "app.js", "app.css", "icon.svg"):
+        assert f"src/jobradar/static/{asset}" in names
     assert not any(vps_update.secret_like(Path(n)) for n in names)
     assert not any(n.startswith(("tests/", ".git/")) for n in names)
