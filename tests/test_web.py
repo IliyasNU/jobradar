@@ -1,3 +1,4 @@
+import asyncio
 import re
 import time
 from types import SimpleNamespace
@@ -17,6 +18,16 @@ from jobradar.telegram import Commands
 
 SECRET = "test-api-key-0000000000000000000000"
 WEB = {"X-JobRadar-Web": "1"}
+
+
+async def test_login_token_consumption_is_atomic_and_survives_new_client(rig):
+    now = int(time.time())
+    attempts = await asyncio.gather(
+        *(rig.repo.consume_web_login("one-shared-link", now + 600, now) for _ in range(8))
+    )
+    assert attempts.count(True) == 1
+    assert not await rig.repo.consume_web_login("one-shared-link", now + 600, now)
+    assert await rig.repo.consume_web_login("different-link", now + 600, now)
 
 
 # ---------- Signed session and login tokens ----------

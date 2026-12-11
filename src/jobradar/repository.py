@@ -13,6 +13,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert
@@ -55,6 +56,27 @@ class Stored:
 class Repository:
     def __init__(self, db: Database, settings: Settings):
         self.db, self.settings = db, settings
+
+    async def consume_web_login(self, nonce: str, expires: int, now: int) -> bool:
+        key = "web_login_tokens_used"
+        async with self.db.sessions() as session, session.begin():
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 71924006})
+            row = await session.get(ApplicationSetting, key)
+            used = {
+                k: v
+                for k, v in (row.value if row else {}).items()
+                if isinstance(v, int) and v > now
+            }
+            if nonce in used or expires <= now:
+                return False
+            used[nonce] = expires
+            statement = insert(ApplicationSetting).values(key=key, value=used, updated_at=utcnow())
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["key"], set_={"value": used, "updated_at": utcnow()}
+                )
+            )
+        return True
 
     async def setting(self, key: str, default: Any = None) -> Any:
         async with self.db.sessions() as session:

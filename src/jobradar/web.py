@@ -105,16 +105,7 @@ def install(app: FastAPI, admin_key, repository) -> None:
         nonce, expires = found
         repo = repository(request)
         now = int(time.time())
-        used = {
-            k: v
-            for k, v in (await repo.setting(USED_LOGINS_KEY, {}) or {}).items()
-            if isinstance(v, int) and v > now
-        }
-        if nonce in used:
-            return False
-        used[nonce] = expires
-        await repo.set_setting(USED_LOGINS_KEY, used)
-        return True
+        return await repo.consume_web_login(nonce, expires, now)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
