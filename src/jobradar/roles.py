@@ -25,3 +25,20 @@ def is_ai_data_role(title: str) -> bool:
     return bool(re.search(AI_DOMAIN, title, re.I)) and bool(
         re.search(AI_TECHNICAL_ROLE, title, re.I)
     )
+
+
+def is_data_analyst_role(title: str) -> bool:
+    """Technical data analysis; business/system/sales analysts are separate roles."""
+    if re.search(
+        r"\b(?:business|system[s]?|sales|marketing|financial|investment|product)\s+analyst\b|"
+        r"бизнес.?аналитик|системн\w* аналитик|аналитик\w* продаж|финансов\w* аналитик|"
+        r"\b(?:manager|lead|head)\b|руководител",
+        title,
+        re.I,
+    ):
+        return False
+    return bool(re.search(r"\bdata\s+analyst\b|аналитик\w*\s+данных", title, re.I))
+
+
+def is_target_data_role(title: str) -> bool:
+    return is_ai_data_role(title) or is_data_analyst_role(title)

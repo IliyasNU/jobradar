@@ -21,6 +21,7 @@ from sqlalchemy.orm import aliased
 
 from jobradar.config import Settings
 from jobradar.db import Database
+from jobradar.experience import accepts_no_work_experience
 from jobradar.matching import Match
 from jobradar.models import (
     ApplicationSetting,
@@ -30,6 +31,7 @@ from jobradar.models import (
     VacancyView,
     utcnow,
 )
+from jobradar.preferences import FILTERS_KEY, VacancyFilters, vacancy_category
 from jobradar.quality import fingerprint, source_rank
 from jobradar.schemas import NormalizedVacancy
 
@@ -98,6 +100,43 @@ class Repository:
             await self.setting("notifications_paused", False)
         )
 
+    async def preferences(self) -> VacancyFilters:
+        defaults = VacancyFilters(minimum_score=max(55, self.settings.min_relevance_score))
+        return VacancyFilters.model_validate(await self.setting(FILTERS_KEY, defaults.model_dump()))
+
+    async def set_preferences(self, filters: VacancyFilters) -> VacancyFilters:
+        validated = VacancyFilters.model_validate(filters.model_dump())
+        await self.set_setting(FILTERS_KEY, validated.model_dump())
+        return validated
+
+    def preference_conditions(self, preferences: VacancyFilters, model=Vacancy) -> tuple:
+        conditions = [model.category.in_(preferences.categories)]
+        if preferences.place:
+            where = func.concat_ws(" ", model.location, model.country, model.employment_format)
+            conditions.append(where.regexp_match(PLACE_PATTERNS[preferences.place], "i"))
+        if preferences.no_experience:
+            conditions.append(model.no_work_experience.is_(True))
+        return tuple(conditions)
+
+    async def matches_preferences(self, vacancy: Vacancy, *, automatic: bool = False) -> bool:
+        preferences = await self.preferences()
+        minimum = max(
+            preferences.minimum_score,
+            self.settings.min_relevance_score if automatic else self.settings.storage_min_score,
+        )
+        async with self.db.sessions() as session:
+            return bool(
+                await session.scalar(
+                    select(
+                        exists().where(
+                            Vacancy.id == vacancy.id,
+                            Vacancy.relevance_score >= minimum,
+                            *self.preference_conditions(preferences),
+                        )
+                    )
+                )
+            )
+
     async def upsert(self, vacancy: NormalizedVacancy, match: Match) -> Stored:
         values = vacancy.model_dump()
         values["url"] = str(vacancy.url)
@@ -109,6 +148,10 @@ class Repository:
                 vacancy.source, vacancy.title, vacancy.company, vacancy.description
             ),
             source_rank=source_rank(vacancy.source),
+            category=vacancy_category(vacancy.title),
+            no_work_experience=accepts_no_work_experience(
+                vacancy.title, vacancy.experience_requirement, vacancy.description
+            ),
         )
         async with self.db.sessions() as session, session.begin():
             # collected_at is set on first discovery only and never moves afterwards.
@@ -211,7 +254,9 @@ class Repository:
             >= (self.settings.min_relevance_score if minimum is None else minimum),
         )
 
-    def eligible(self, minimum: int | None = None) -> tuple:
+    def eligible(
+        self, minimum: int | None = None, *, preferences: VacancyFilters | None = None
+    ) -> tuple:
         other = aliased(Vacancy)
         # Show one row per posting: the most authoritative eligible source, then the oldest.
         shadowed = exists(
@@ -219,6 +264,7 @@ class Repository:
             .where(
                 self.same_posting(other),
                 *self._fresh(other, minimum),
+                *(self.preference_conditions(preferences, other) if preferences else ()),
                 or_(
                     other.source_rank < Vacancy.source_rank,
                     and_(other.source_rank == Vacancy.source_rank, other.id < Vacancy.id),
@@ -226,7 +272,12 @@ class Repository:
             )
             .correlate(Vacancy)
         )
-        return (*self._fresh(Vacancy, minimum), ~shadowed, ~self.group_viewed("hidden"))
+        return (
+            *self._fresh(Vacancy, minimum),
+            ~shadowed,
+            ~self.group_viewed("hidden"),
+            *(self.preference_conditions(preferences) if preferences else ()),
+        )
 
     def group_viewed(self, view_type: str | None = None) -> ColumnElement[bool]:
         filters = [VacancyView.vacancy_id.in_(self.group_ids())]
@@ -238,6 +289,14 @@ class Repository:
         filters = [Notification.vacancy_id.in_(self.group_ids())]
         if status:
             filters.append(Notification.status == status)
+        else:
+            filters.append(
+                or_(
+                    Notification.status != "cancelled",
+                    Notification.last_error.is_(None),
+                    Notification.last_error != "filters_changed",
+                )
+            )
         return exists(select(Notification.id).where(*filters).correlate(Vacancy))
 
     def seen(self) -> ColumnElement[bool]:
@@ -255,7 +314,9 @@ class Repository:
         place: Place | None = None,
         unseen: bool = False,
     ) -> tuple[list[Vacancy], int]:
-        filters = list(self.eligible(minimum))
+        preferences = await self.preferences()
+        minimum = preferences.minimum_score if minimum is None else minimum
+        filters = list(self.eligible(minimum, preferences=preferences))
         if place:
             where = func.concat_ws(
                 " ", Vacancy.location, Vacancy.country, Vacancy.employment_format
@@ -286,11 +347,12 @@ class Repository:
             return list(rows), total or 0
 
     async def random(self) -> Vacancy | None:
+        preferences = await self.preferences()
         viewed, sent = self.group_viewed(), self.group_notified("sent")
         async with self.db.sessions() as session:
             return await session.scalar(
                 select(Vacancy)
-                .where(*self.eligible())
+                .where(*self.eligible(preferences.minimum_score, preferences=preferences))
                 .order_by(
                     or_(viewed, sent).asc(),
                     func.random(),

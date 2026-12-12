@@ -33,6 +33,11 @@ DEFAULT_QUERIES = [
     "Стажер Data Science",
     "Младший исследователь данных",
     "Стажер машинное обучение",
+    "Data Analyst Intern",
+    "Junior Data Analyst",
+    "Entry-level Data Analyst",
+    "Стажер аналитик данных",
+    "Аналитик данных без опыта",
 ]
 
 
