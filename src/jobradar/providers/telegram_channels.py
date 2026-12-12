@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from jobradar.config import Settings
 from jobradar.providers.hh import CooldownStore, ProviderCooldown, ProviderError
-from jobradar.quality import detect_location
+from jobradar.quality import detect_location, worldwide_remote
 from jobradar.roles import is_target_data_role
 from jobradar.schemas import NormalizedVacancy
 
@@ -36,11 +36,6 @@ LABELLED_ROLE = re.compile(
 )
 COMPANY_LINE = re.compile(r"^\W*(?:компания|company|работодатель|employer)\s*[:—–-]\s*(.+)$", re.I)
 INTRO = re.compile(r"^\W*(?:мы\b|we\b|наша|our\b|о компании|about us)", re.I)
-WORLDWIDE = re.compile(
-    r"\bworldwide\b|\banywhere in the world\b|из любой страны|по всему миру",
-    re.I,
-)
-REMOTE = re.compile(r"\bremote\b|удал[её]н|дистанцион", re.I)
 
 
 def channel_reference(value: str | int) -> str | int:
@@ -102,7 +97,7 @@ def normalize_channel_post(message: Any) -> NormalizedVacancy | None:
         return None
     # Bot/API text already contains real message text, so no HTML stripping is needed.
     location, country = detect_location(text)
-    if location is None and WORLDWIDE.search(text) and REMOTE.search(text):
+    if location is None and worldwide_remote(text):
         location = "Worldwide remote"
     if location is None:
         return None
@@ -155,8 +150,11 @@ class TelegramChannelProvider:
         channels: list[str | int],
         client_factory: Callable[[], Any] | None = None,
         cooldown_store: CooldownStore | None = None,
+        session_guard: Callable[[], Any] | None = None,
     ):
         self.settings = settings
+        # Async context manager yielding a falsy value when another process holds the session.
+        self.session_guard = session_guard
         self.channels = list(dict.fromkeys(channel_reference(channel) for channel in channels))
         self.client_factory = client_factory
         self.cooldown_store = cooldown_store
@@ -211,7 +209,7 @@ class TelegramChannelProvider:
                         "telegram_source_retry_until",
                         self.retry_at.isoformat(),
                     )
-                raise ProviderCooldown(self.retry_at) from None
+                raise ProviderCooldown(self.retry_at, "Telegram flood wait") from None
         if isinstance(exc, ProviderError):
             raise exc
         raise ProviderError(f"Telegram channel request failed: {type(exc).__name__}") from None
@@ -219,6 +217,21 @@ class TelegramChannelProvider:
     @asynccontextmanager
     async def _connected(self) -> AsyncIterator[Any]:
         await self._check_cooldown()
+        if self.session_guard is None:
+            async with self._client() as client:
+                yield client
+            return
+        async with self.session_guard() as owned:
+            if not owned:
+                # Two simultaneous connections with one auth key can invalidate the session.
+                raise ProviderCooldown(
+                    datetime.now(UTC) + timedelta(minutes=2), "Telegram session busy"
+                )
+            async with self._client() as client:
+                yield client
+
+    @asynccontextmanager
+    async def _client(self) -> AsyncIterator[Any]:
         client = self._new_client()
         try:
             await asyncio.wait_for(client.connect(), timeout=self.settings.http_timeout_seconds)

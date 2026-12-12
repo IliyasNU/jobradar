@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import httpx
 
 from jobradar.config import Settings
+from jobradar.db import TELEGRAM_SESSION_LOCK, transaction_lock
 from jobradar.matching import Matcher
 from jobradar.models import Vacancy, utcnow
 from jobradar.providers import VacancyProvider
@@ -133,6 +134,7 @@ class ProviderRegistry:
                 self.settings,
                 channels,
                 cooldown_store=self.repo,
+                session_guard=lambda: transaction_lock(self.repo.db, TELEGRAM_SESSION_LOCK),
             )
             intervals["telegram"] = None
         if config.linkedin_search_enabled and self.settings.brave_search_api_key:
@@ -264,7 +266,9 @@ class ProviderRegistry:
         for source, provider in self.providers.items():
             previous = health.get(source, {})
             now = utcnow()
-            if not force and not self._due(previous, now):
+            # Aggregators with rate terms keep their interval even on a forced run.
+            strict = getattr(provider, "strict_interval", False) is True
+            if (not force or strict) and not self._due(previous, now):
                 continue
             attempted += 1
             count, seen, error = 0, set(), None

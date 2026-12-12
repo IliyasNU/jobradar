@@ -12,6 +12,8 @@ WORKER_LOCK = 71924001
 COLLECTION_LOCK = 71924002
 QUEUE_LOCK = 71924003
 DELIVERY_LOCK = 71924004
+# One Telethon connection per user session across API and worker processes.
+TELEGRAM_SESSION_LOCK = 71924007
 
 
 class SchemaNotReady(RuntimeError):

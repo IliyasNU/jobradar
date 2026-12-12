@@ -80,8 +80,15 @@ class HimalayasFeed(BaseModel):
     country: str = Field(default="KZ", pattern=r"^[A-Z]{2}$")
     searches: list[HimalayasSearch] = Field(min_length=1, max_length=10)
     max_pages: int = Field(default=1, ge=1, le=3)
-    interval_hours: int = Field(default=6, ge=2, le=168)
+    interval_hours: int = Field(default=6, ge=6, le=168)
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def request_cap(self) -> "HimalayasFeed":
+        # Owner limit: at most 10 search requests per pass, at most every 6 hours.
+        if len(self.searches) * self.max_pages > 10:
+            raise ValueError("Himalayas: searches × max_pages must not exceed 10 requests")
+        return self
 
     @property
     def source(self) -> str:

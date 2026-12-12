@@ -160,6 +160,10 @@ class NotificationService:
                     if not await self.repo.matches_preferences(vacancy, automatic=True):
                         row.status, row.last_error = "cancelled", "filters_changed"
                         continue
+                    # Hidden, opened or delivered through another copy after enqueueing.
+                    if await self.repo.already_seen(vacancy.id):
+                        row.status, row.last_error = "cancelled", "already_seen"
+                        continue
                     row.status, row.claimed_at = "sending", now
                     row.attempts += 1
                     notification_id, attempts = row.id, row.attempts
@@ -198,6 +202,12 @@ class NotificationService:
                         async with self.repo.db.sessions() as session, session.begin():
                             row = await session.get(Notification, notification_id)
                             row.status, row.last_error = "cancelled", "filters_changed"
+                            row.attempts -= 1
+                        continue
+                    if await self.repo.already_seen(vacancy.id):
+                        async with self.repo.db.sessions() as session, session.begin():
+                            row = await session.get(Notification, notification_id)
+                            row.status, row.last_error = "cancelled", "already_seen"
                             row.attempts -= 1
                         continue
                     # Pause can be requested during provider IO.

@@ -75,7 +75,31 @@ RESUME = (
     r"#(?:резюме|ищу_?работу|ищуработу|resume|cv|opentowork|lookingforjob|ищу)\b|"
     r"\bищу (?:работу|вакансию|стажировку|подработку)|\bв поиске работы\b|"
     r"\b(?:open to work|looking for (?:a |an )?(?:job|work|position|internship|opportunit))|"
-    r"\b(?:my|моё|мое) (?:resume|cv|резюме)\b|рассмотрю (?:предложения|вакансии)"
+    r"\b(?:my|моё|мое) (?:resume|cv|резюме)\b|рассмотрю (?:предложения|вакансии)|"
+    r"\bищ(?:у|ет)\s+(?:работу|вакансию|стажировку|подработку|первую работу)|"
+    r"#(?:кандидат|candidate|ищу_стажировку|ищустажировку)\b"
+)
+# Explicit signs of a real opening; soft advertising/event wording needs their absence.
+JOB_MARKERS = (
+    r"зарплат|оклад|заработн|\bзп\b|обязанност|responsibilit|salary|\bвакансия\b|"
+    r"\bvacancy\b|we.?re hiring|\bhiring\b|ищем в команду|в нашу команду|в штат|"
+    r"оформлени\w* по тк|откликнуться|apply (?:now|here|via)|присылайте резюме|"
+    r"отправляйте резюме|send (?:your )?(?:cv|resume)"
+)
+SOFT_ADVERT = (
+    r"\bнабор на (?:программу|курс\w*|обучение|поток|интенсив)(?!\s+стажиров)|"
+    r"при[её]м заявок на (?:обучение|курс\w*|программу обучения)|"
+    r"бесплатн\w+ обучени\w*|грант\w* на обучение|старт (?:курса|потока|обучения)|"
+    r"\b(?:course|training program(?:me)?|bootcamp) (?:registration|applications) (?:is |are )?open"
+)
+EVENT_NOUN = (
+    r"хакатон|hackathon|митап|meetup|вебинар|webinar|конференц|conference|воркшоп|"
+    r"workshop|demo\s?day|мастер.?класс|master.?class|лекци|\bфорум|\bforum\b|"
+    r"ярмарк\w* ваканс|job fair|career fair|день открытых дверей|open day|\bama\b"
+)
+EVENT_ACTION = (
+    r"регистрац|зарегистр|\bregist|приглаша|\binvit|состоится|пройд[её]т|will take place|"
+    r"присоединяйтесь|join us|спикер|speaker|участ|жд[её]м вас|приходи"
 )
 ADVERT = (
     r"#(?:реклама|ad|ads|промо|promo|sponsored|партнер|партнёр)\b|\bпромокод|"
@@ -139,6 +163,11 @@ def non_vacancy_reason(title: str, description: str | None, source: str = "") ->
         return "Новость или мероприятие, не вакансия"
     if unstructured and (_has(ADVERT, head) or _has(ADVERT, hashtags)):
         return "Реклама или платный курс, не вакансия"
+    if unstructured and not _has(JOB_MARKERS, text[:3000]):
+        if _has(EVENT_NOUN, head) and _has(EVENT_ACTION, f"{title}\n{text[:1500]}"):
+            return "Новость или мероприятие, не вакансия"
+        if _has(SOFT_ADVERT, f"{title}\n{text[:1500]}"):
+            return "Набор на обучение или курс, не вакансия"
     return None
 
 
@@ -154,6 +183,43 @@ OTHER_PLACES = (
     r"\busa\b|united states|\bсша\b|europe|европ|\buk\b|london|лондон|dubai|дубай|"
     r"кипр|cyprus|сербия|serbia|turkey|турци|india|индия|poland|польш|germany|германи"
 )
+FOREIGN_PLACES = (
+    OTHER_PLACES + r"|\bus\b|\bu\.s\.|canada|mexico|brazil|argentina|latam|latin america|"
+    r"\bemea\b|\bapac\b|americas|spain|france|netherlands|ireland|portugal|italy|"
+    r"sweden|finland|norway|denmark|switzerland|austria|romania|ukraine|philippines|"
+    r"pakistan|nigeria|singapore|japan|australia|new zealand|israel|egypt|south africa|"
+    r"united kingdom|england|berlin|paris|amsterdam|warsaw|madrid|lisbon|toronto|"
+    r"new york|san francisco|seattle|austin|texas|california"
+)
+# "Worldwide" proves access only when it is about who can work/apply remotely,
+# not "our customers worldwide".
+WORLD = (
+    r"(?:worldwide|globally|anywhere(?:\s+in\s+the\s+world)?\b|any\s+country|"
+    r"из\s+любой\s+страны|по\s+всему\s+миру)"
+)
+WORLDWIDE_REMOTE = (
+    # "Remote worldwide", "Remote (anywhere)", "удалённо из любой страны".
+    rf"(?:remote|удал[её]нн?\w*|work)(?:\s+(?:работа|work|job|position|role))?"
+    rf"[\s,:()\-–—/]*(?:from\s+|из\s+)?{WORLD}|"
+    # Hiring words may sit further away: "we hire candidates worldwide".
+    rf"(?:\bhire|hiring|candidates?|applicants?|open\s+to|eligible|принима\w+)[^.;\n]{{0,40}}{WORLD}|"
+    r"(?:worldwide|anywhere in the world|из любой страны)[\s,:()\-–—/]*(?:remote|удал[её]н)"
+)
+
+
+def worldwide_remote(text: str) -> bool:
+    return _has(WORLDWIDE_REMOTE, text)
+
+
+def names_foreign_place(location: str) -> bool:
+    """An explicit location outside Kazakhstan with no worldwide/Kazakhstan access."""
+    if _has(ASTANA + "|" + ALMATY + "|" + KAZAKHSTAN, location):
+        return False
+    if _has(r"worldwide|anywhere|global|любой стран|по всему миру", location):
+        return False
+    return _has(FOREIGN_PLACES, location)
+
+
 LOCATION_LINE = re.compile(
     r"^\W*(?:локация|город|location|местоположение|место работы|офис|office|📍)\W*(.*)$",
     re.I | re.M,

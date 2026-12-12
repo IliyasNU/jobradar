@@ -137,6 +137,42 @@ class Repository:
                 )
             )
 
+    async def already_seen(self, vacancy_id: int) -> bool:
+        """Owner hid, saved, opened or received any copy of this posting."""
+        async with self.db.sessions() as session:
+            return bool(
+                await session.scalar(select(exists().where(Vacancy.id == vacancy_id, self.seen())))
+            )
+
+    async def compact(self, *, keep_days: int = 30, history_days: int = 180) -> None:
+        """Bound database growth on a small VPS without losing dedup/notification history.
+
+        Old inactive, unsaved postings keep their identity (fingerprint, URL, marks) but
+        their long text is trimmed; old collection-run records are deleted.
+        """
+        cutoff = utcnow() - timedelta(days=keep_days)
+        saved = exists(
+            select(VacancyView.id).where(
+                VacancyView.vacancy_id == Vacancy.id, VacancyView.view_type == "saved"
+            )
+        )
+        async with self.db.sessions() as session, session.begin():
+            await session.execute(
+                update(Vacancy)
+                .where(
+                    Vacancy.is_active.is_(False),
+                    Vacancy.updated_at < cutoff,
+                    func.length(Vacancy.description) > 2000,
+                    ~saved,
+                )
+                .values(description=func.left(Vacancy.description, 2000))
+            )
+            await session.execute(
+                delete(CollectionRun).where(
+                    CollectionRun.started_at < utcnow() - timedelta(days=history_days)
+                )
+            )
+
     async def upsert(self, vacancy: NormalizedVacancy, match: Match) -> Stored:
         values = vacancy.model_dump()
         values["url"] = str(vacancy.url)

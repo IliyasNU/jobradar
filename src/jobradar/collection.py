@@ -47,6 +47,7 @@ class Collector:
                     else:
                         await self.repo.deactivate(vacancy.source, vacancy.external_id)
                 await self.repo.expire()
+                await self.repo.compact()
                 result = {"status": "ok", "collected": collected, "stored": stored}
                 source_results = getattr(self.provider, "last_results", {})
                 if any(value["status"] != "ok" for value in source_results.values()):

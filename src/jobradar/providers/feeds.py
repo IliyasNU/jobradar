@@ -32,6 +32,26 @@ log = logging.getLogger(__name__)
 SAFE_ID = re.compile(r"[A-Za-z0-9_.:/-]{1,100}")
 
 
+class ItemGuard:
+    """Skip malformed items one by one; fail only when a whole response is unusable."""
+
+    def __init__(self, source: str):
+        self.source, self.total, self.invalid = source, 0, 0
+
+    def normalize(self, convert, raw):
+        self.total += 1
+        try:
+            return convert(raw)
+        except ProviderError:
+            self.invalid += 1
+            log.warning("feed_item_invalid source=%s", self.source)
+            return None
+
+    def check(self, message: str) -> None:
+        if self.invalid and self.invalid == self.total:
+            raise ProviderError(message)
+
+
 class StoredCopy:
     """Refresh result meaning: the source cannot re-check this item; keep the stored copy."""
 
@@ -70,6 +90,8 @@ def salary_note(minimum: Any, maximum: Any, currency: Any, period: Any) -> str |
 class HimalayasProvider:
     source = "himalayas"
     complete_snapshot = False
+    # A forced collection never shortens the configured 6-hour interval.
+    strict_interval = True
     BASE = "https://himalayas.app/jobs/api"
 
     def __init__(
@@ -161,6 +183,7 @@ class HimalayasProvider:
 
     async def collect(self) -> AsyncIterator[NormalizedVacancy]:
         seen: set[str] = set()
+        guard = ItemGuard(self.source)
         for search in self.feed.searches:
             params = {
                 "country": self.feed.country,
@@ -175,12 +198,13 @@ class HimalayasProvider:
                 if not isinstance(jobs, list) or any(not isinstance(j, dict) for j in jobs):
                     raise ProviderError("Himalayas invalid search response")
                 for raw in jobs:
-                    vacancy = self.normalize(raw)
+                    vacancy = guard.normalize(self.normalize, raw)
                     if vacancy and vacancy.external_id not in seen:
                         seen.add(vacancy.external_id)
                         yield vacancy
                 if len(jobs) < 20:
                     break
+        guard.check("Himalayas invalid job response")
 
     async def refresh(self, external_id: str) -> NormalizedVacancy | None:
         match = re.fullmatch(r"([a-z0-9-]{1,60})/([a-z0-9-]{1,120})", external_id)
@@ -201,6 +225,8 @@ class HimalayasProvider:
 class JobicyProvider:
     source = "jobicy"
     complete_snapshot = False
+    # Jobicy terms: at most one synchronisation per hour, even for manual runs.
+    strict_interval = True
     BASE = "https://jobicy.com/api/jobs"
 
     def __init__(
@@ -272,20 +298,22 @@ class JobicyProvider:
         if self.feed.tag:
             params["tag"] = self.feed.tag
         seen: set[str] = set()
+        guard = ItemGuard(self.source)
         for _ in range(3):
             result = await self._page(params)
             jobs = result.get("jobs")
             if not isinstance(jobs, list) or any(not isinstance(j, dict) for j in jobs):
                 raise ProviderError("Jobicy invalid response")
             for raw in jobs:
-                vacancy = self.normalize(raw)
-                if vacancy.external_id not in seen:
+                vacancy = guard.normalize(self.normalize, raw)
+                if vacancy and vacancy.external_id not in seen:
                     seen.add(vacancy.external_id)
                     yield vacancy
             cursor = result.get("nextCursor")
             if not result.get("hasMore") or not isinstance(cursor, str) or not cursor:
-                return
+                break
             params = {**params, "cursor": cursor}
+        guard.check("Jobicy invalid job response")
 
     async def refresh(self, external_id: str) -> NormalizedVacancy | None:
         if not re.fullmatch(r"[1-9]\d{0,15}", external_id):
@@ -487,15 +515,21 @@ class RssProvider:
 
     async def collect(self) -> AsyncIterator[NormalizedVacancy]:
         seen: set[str] = set()
+        guard = ItemGuard(self.source)
         for url in self.feed.urls:
             result = await self.http.get(
-                str(url), accept="application/rss+xml, application/atom+xml, application/xml"
+                str(url),
+                accept="application/rss+xml, application/atom+xml, application/xml",
+                conditional=True,
             )
+            if result is None or result.status == 304:
+                continue  # Unchanged since the last poll: nothing new to parse.
             for item in parse_feed(result.body):
-                vacancy = self.normalize(item)
+                vacancy = guard.normalize(self.normalize, item)
                 if vacancy and vacancy.external_id not in seen:
                     seen.add(vacancy.external_id)
                     yield vacancy
+        guard.check("Feed invalid item")
 
     async def refresh(self, external_id: str) -> NormalizedVacancy | StoredCopy | None:
         if self.feed.format == "habr_career" and re.fullmatch(r"[1-9]\d{0,15}", external_id):
