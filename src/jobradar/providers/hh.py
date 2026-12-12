@@ -23,8 +23,8 @@ class ProviderError(Exception):
 
 
 class ProviderCooldown(ProviderError):
-    def __init__(self, retry_at: datetime):
-        super().__init__("HeadHunter cooldown active")
+    def __init__(self, retry_at: datetime, message: str = "Source cooldown active"):
+        super().__init__(message)
         self.retry_at = retry_at
 
 
@@ -93,7 +93,7 @@ class HeadHunterProvider:
             if saved:
                 self.retry_at = datetime.fromisoformat(saved)
         if self.retry_at and self.retry_at > datetime.now(UTC):
-            raise ProviderCooldown(self.retry_at)
+            raise ProviderCooldown(self.retry_at, "HeadHunter cooldown active")
         headers = {"User-Agent": self.settings.hh_user_agent}
         if self.settings.hh_access_token:
             headers["Authorization"] = f"Bearer {self.settings.hh_access_token.get_secret_value()}"
@@ -122,7 +122,7 @@ class HeadHunterProvider:
                         )
                     # Long cooldowns are durable, rather than blocking a collection indefinitely.
                     if delay > 60 or attempt + 1 == self.settings.http_attempts:
-                        raise ProviderCooldown(self.retry_at)
+                        raise ProviderCooldown(self.retry_at, "HeadHunter cooldown active")
                 if attempt + 1 == self.settings.http_attempts:
                     raise ProviderError(f"HeadHunter temporary HTTP {response.status_code}")
                 log.warning("hh_retry status=%s attempt=%s", response.status_code, attempt + 1)

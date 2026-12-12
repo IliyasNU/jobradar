@@ -2,8 +2,13 @@ import re
 from dataclasses import dataclass
 
 from jobradar.config import Settings
-from jobradar.experience import accepts_no_work_experience, is_company_history_clause
-from jobradar.quality import non_vacancy_reason
+from jobradar.experience import (
+    accepts_no_work_experience,
+    is_company_history_clause,
+    junior_level,
+    requires_work_experience,
+)
+from jobradar.quality import names_foreign_place, non_vacancy_reason, worldwide_remote
 from jobradar.roles import is_ai_data_role, is_data_analyst_role
 from jobradar.schemas import NormalizedVacancy
 from jobradar.search import SearchConfig
@@ -105,14 +110,20 @@ def location_score(v: NormalizedVacancy) -> tuple[float, str] | None:
         return None
     kz = v.country == "Kazakhstan" or has(r"казахстан|kazakhstan", location)
     remote = has(REMOTE, f"{v.employment_format or ''} {v.title} {description}")
-    explicit_kz = has(
-        r"(?:worldwide|anywhere in the world|из любой страны|по всему миру)|"
-        r"(?:remote|удал[её]н)[^.;]{0,60}(?:kazakhstan|казахстан)|"
-        r"(?:kazakhstan|казахстан)[^.;]{0,60}(?:remote|удал[её]н)",
-        text,
+    explicit_kz = (
+        has(r"worldwide|anywhere|любой стран|по всему миру", location)
+        or worldwide_remote(description)
+        or has(
+            r"(?:remote|удал[её]н)[^.;]{0,60}(?:kazakhstan|казахстан)|"
+            r"(?:kazakhstan|казахстан)[^.;]{0,60}(?:remote|удал[её]н)",
+            text,
+        )
     )
     astana = has(r"астана|astana|нур.султан", location)
     almaty = has(r"алмат|almat", location)
+    if location and not kz and names_foreign_place(location):
+        # An explicit foreign location wins over incidental prose in the description.
+        return None
     if astana:
         return 1.0, "Астана"
     if almaty:
@@ -176,8 +187,16 @@ class Matcher:
         entry_level = has(r"нет опыта|no experience|entry|intern|стаж|junior|graduate", experience)
         ai_data = is_ai_data_role(title)
         analyst = is_data_analyst_role(title)
-        analyst_entry = analyst and accepts_no_work_experience(title, experience, description)
-        if analyst and not analyst_entry:
+        no_work = accepts_no_work_experience(title, experience, description)
+        analyst_entry = analyst and no_work
+        # Junior without any stated requirement stays "unknown", never "no experience".
+        analyst_junior = (
+            analyst
+            and not analyst_entry
+            and junior_level(title, experience)
+            and not requires_work_experience(title, experience, description)
+        )
+        if analyst and not (analyst_entry or analyst_junior):
             return reject(
                 "Data Analyst: требуется опыт работы или начальный уровень не подтверждён"
             )
@@ -190,7 +209,7 @@ class Matcher:
             r"машинн.*обуч|инженер данных",
             title,
         )
-        if not (ai_entry or analyst_entry) and (
+        if not (ai_entry or analyst_entry or analyst_junior) and (
             not engineering or not (python or backend or (junior and has(r"software", title)))
         ):
             return reject("Недостаточное пересечение с Python/backend")
@@ -210,15 +229,17 @@ class Matcher:
             role = 0.8 if junior or intern else 0.65
         elif has(r"full.?stack", title):
             role = 0.9
-        if ai_entry or analyst_entry:
+        if ai_entry or analyst_entry or analyst_junior:
             role = 0.9
-        skill_patterns = ANALYST_SKILLS if analyst_entry else AI_SKILLS if ai_entry else SKILLS
+        skill_patterns = ANALYST_SKILLS if analyst else AI_SKILLS if ai_entry else SKILLS
         found = tuple(name for name, pattern in skill_patterns.items() if has(pattern, text))
         # Skills in title / explicit key_skills have stronger evidence than incidental prose.
         strong = f"{title} {' '.join(v.skills)}"
         stack_units = sum(1.0 if has(skill_patterns[s], strong) else 0.5 for s in found)
         stack = min(1.0, stack_units / 5)
         exp = 1.0 if junior or intern or entry_level or analyst_entry else 0.45
+        if analyst_junior:
+            exp = 0.7
         if has(r"1.*3|1.*2|one.*two", experience) and not (junior or intern):
             exp = 0.4
         other = min(
@@ -246,20 +267,21 @@ class Matcher:
         role_label = (
             "Data Analyst: начальная роль без обязательного опыта работы"
             if analyst_entry
+            else "Data Analyst: junior, обязательность опыта работы не указана"
+            if analyst_junior
             else "ML/AI/Data Science: стажировка или начальная роль"
             if ai_entry
             else "Инженерная роль"
         )
         reason = f"{role_label}; {geo[1]}; "
-        fallback_stack = (
-            "не указан" if ai_entry or analyst_entry else "частичное backend-пересечение"
-        )
+        fallback_stack = "не указан" if ai_entry or analyst else "частичное backend-пересечение"
         reason += "стек: " + (", ".join(found) if found else fallback_stack)
-        reason += (
-            "; начинающий уровень"
-            if junior or intern or entry_level or analyst_entry
-            else "; опыт требует проверки"
-        )
+        if no_work:
+            reason += "; опыт работы не обязателен (указано в вакансии)"
+        elif junior or intern or entry_level or analyst_junior:
+            reason += "; начинающий уровень, требования к опыту проверьте"
+        else:
+            reason += "; опыт требует проверки"
         if not description:
             reason += "; описание отсутствует"
         return Match(score, reason, True, found)

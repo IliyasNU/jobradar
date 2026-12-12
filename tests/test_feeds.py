@@ -335,5 +335,14 @@ async def test_rss_rejects_insecure_links(settings):
         b"https://career.habr.com/vacancies/1000170885", b"http://career.habr.com/x"
     )
     source = rss(settings, lambda request: httpx.Response(200, content=feed))
+    rows = [row async for row in source.collect()]
+    # The insecure item is skipped; the valid item of the same feed is still collected.
+    assert rows and all(str(row.url).startswith("https://") for row in rows)
+    assert all("/x" not in str(row.url) for row in rows)
+
+
+async def test_rss_fails_when_every_item_is_invalid(settings):
+    feed = HABR.replace(b"https://career.habr.com/vacancies/", b"http://career.habr.com/v/")
+    source = rss(settings, lambda request: httpx.Response(200, content=feed))
     with pytest.raises(ProviderError, match="invalid item"):
         _ = [row async for row in source.collect()]

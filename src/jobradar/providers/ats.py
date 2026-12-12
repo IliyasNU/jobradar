@@ -420,11 +420,22 @@ class ATSProvider:
         # Set by a capped listing; a partial listing must never close unseen postings.
         self.truncated = False
         seen: set[str] = set()
+        total = invalid = 0
         async for raw in self.postings():
-            vacancy = self.normalize(raw)
+            total += 1
+            try:
+                vacancy = self.normalize(raw)
+            except ProviderError:
+                # Skip it, but an incomplete snapshot must never close unseen postings.
+                invalid += 1
+                self.truncated = True
+                log.warning("company_posting_invalid source=%s", self.source)
+                continue
             if vacancy.external_id not in seen:
                 seen.add(vacancy.external_id)
                 yield vacancy
+        if invalid and invalid == total:
+            raise ProviderError("Company API invalid posting response")
 
     async def refresh(self, external_id: str) -> NormalizedVacancy | None:
         try:

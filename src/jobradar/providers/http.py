@@ -51,6 +51,8 @@ class SourceHttp:
         self.interval_seconds = interval_seconds
         self.retry_at: datetime | None = None
         self.key = f"provider_retry_until:{source}"
+        # ETag/Last-Modified per URL for conditional requests (kept for the process lifetime).
+        self.validators: dict[str, dict[str, str]] = {}
 
     async def check_cooldown(self) -> None:
         if self.cooldown_store:
@@ -92,9 +94,14 @@ class SourceHttp:
         params: Any = None,
         accept: str = "application/json",
         missing_ok: bool = False,
+        conditional: bool = False,
     ) -> FetchResult | None:
+        """GET with retries. conditional=True sends saved validators; 304 means unchanged."""
         await self.check_cooldown()
         headers = {"Accept": accept, "User-Agent": self.settings.source_user_agent}
+        cache_key = f"{url}?{params!r}"
+        if conditional:
+            headers.update(self.validators.get(cache_key, {}))
         attempts = self.settings.http_attempts
         for attempt in range(attempts):
             await self.sleep(self.interval_seconds)
@@ -121,11 +128,26 @@ class SourceHttp:
                         log.warning("source_retry source=%s status=%s", self.source, status)
                     elif missing_ok and status in (404, 410):
                         return None
+                    elif status == 304 and conditional and cache_key in self.validators:
+                        return FetchResult(status, b"", response.headers)
                     elif not 200 <= status < 300:
                         # Redirects, 403, CAPTCHA and auth errors are terminal: no bypass.
                         raise ProviderError(f"{self.label} HTTP {status}")
                     else:
                         body = await self._read(response)
+                        if conditional:
+                            saved = {
+                                name: response.headers[header]
+                                for name, header in (
+                                    ("If-None-Match", "ETag"),
+                                    ("If-Modified-Since", "Last-Modified"),
+                                )
+                                if response.headers.get(header)
+                            }
+                            if saved:
+                                self.validators[cache_key] = saved
+                            else:
+                                self.validators.pop(cache_key, None)
                         return FetchResult(status, body, response.headers)
             except httpx.TransportError:
                 if attempt + 1 >= attempts:
