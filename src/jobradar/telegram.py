@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -29,6 +30,7 @@ from aiogram.types import (
 from jobradar.config import Settings
 from jobradar.models import Vacancy, utcnow
 from jobradar.notifications import DeliveryError
+from jobradar.preferences import CATEGORY_LABELS, VacancyFilters
 from jobradar.quality import source_home, source_label
 from jobradar.repository import Repository
 from jobradar.scheduling import next_window
@@ -41,6 +43,7 @@ COMMANDS = {
     "latest": "Свежие вакансии",
     "best": "Лучшие совпадения",
     "search": "Поиск: /search fastapi",
+    "filters": "Направления и фильтры вакансий",
     "saved": "Избранное",
     "web": "Веб-версия: ссылка для входа",
     "stats": "Статистика",
@@ -155,6 +158,7 @@ def vacancy_keyboard(v: Vacancy, *, saved: bool = False) -> InlineKeyboardMarkup
 def menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [InlineKeyboardButton(text="⚙️ Направления и фильтры", callback_data="filters")],
             [
                 InlineKeyboardButton(text="🎲 Случайная", callback_data="random"),
                 InlineKeyboardButton(text="⭐ Лучшие", callback_data="best"),
@@ -238,8 +242,13 @@ class Commands:
     def __init__(self, repo: Repository, sender: TelegramSender, sources=None):
         self.repo, self.sender = repo, sender
         self.sources = sources
+        self._filter_lock = asyncio.Lock()
 
     async def execute(self, command: str, argument: str = "") -> None:
+        if command == "filters":
+            text, keyboard, _ = await self.filter_menu()
+            await self.sender.send_text(text, keyboard)
+            return
         if command in ("sources", "addchannel", "removechannel"):
             if self.sources is None:
                 await self.sender.send_text("Управление источниками недоступно.")
@@ -359,6 +368,104 @@ class Commands:
                 "\n".join(f"/{k} — {v}" for k, v in COMMANDS.items()), menu()
             )
 
+    async def filter_menu(self, action: str = "") -> tuple[str, InlineKeyboardMarkup, str]:
+        # A callback toggles one field after reading the saved profile. Serialize these
+        # operations so two quick taps cannot overwrite one another's changes.
+        async with self._filter_lock:
+            return await self._filter_menu(action)
+
+    async def _filter_menu(self, action: str = "") -> tuple[str, InlineKeyboardMarkup, str]:
+        prefs = await self.repo.preferences()
+        values = prefs.model_dump()
+        notice = ""
+        if action.startswith("category:"):
+            category = action.removeprefix("category:")
+            if category not in CATEGORY_LABELS:
+                raise ValueError("Unknown category")
+            selected = list(prefs.categories)
+            if category in selected:
+                if len(selected) == 1:
+                    notice = "Оставьте хотя бы одно направление"
+                else:
+                    selected.remove(category)
+            else:
+                selected.append(category)
+            values["categories"] = selected
+        elif action.startswith("place:"):
+            value = action.removeprefix("place:")
+            values["place"] = None if value == "all" else value
+        elif action == "experience":
+            values["no_experience"] = not prefs.no_experience
+        elif action.startswith("score:"):
+            values["minimum_score"] = int(action.removeprefix("score:"))
+        elif action == "reset":
+            values = VacancyFilters().model_dump()
+        elif action:
+            raise ValueError("Unknown filter action")
+        if action and not notice:
+            prefs = await self.repo.set_preferences(VacancyFilters.model_validate(values))
+            notice = "Сохранено для просмотра и уведомлений"
+        categories = ", ".join(CATEGORY_LABELS[key] for key in prefs.categories)
+        places = {
+            None: "Все доступные",
+            "astana": "Астана",
+            "almaty": "Алматы",
+            "kz": "Казахстан",
+            "remote": "Удалённо",
+        }
+        alert_score = max(self.repo.settings.min_relevance_score, prefs.minimum_score)
+        text = (
+            "⚙️ <b>Направления и фильтры</b>\n\n"
+            f"Направления: {escape(categories)}\nГде: {places[prefs.place]}\n"
+            f"Без обязательного опыта: {'да' if prefs.no_experience else 'общий профиль'}\n"
+            f"Просмотр: от {prefs.minimum_score}; автоуведомления: от {alert_score} баллов.\n\n"
+            "Изменения сразу действуют в боте, веб-ленте и рассылке. "
+            "Фильтры выбирают уже собранные вакансии и не тратят запросы к источникам."
+        )
+        rows = [
+            [
+                InlineKeyboardButton(
+                    text=f"{'✅' if key in prefs.categories else '▫️'} {label}",
+                    callback_data=f"filter:category:{key}",
+                )
+            ]
+            for key, label in CATEGORY_LABELS.items()
+        ]
+        rows.extend(
+            [
+                [
+                    InlineKeyboardButton(
+                        text=f"{'✅ ' if prefs.place == key else ''}{label}",
+                        callback_data=f"filter:place:{key or 'all'}",
+                    )
+                    for key, label in list(places.items())[:3]
+                ],
+                [
+                    InlineKeyboardButton(
+                        text=f"{'✅ ' if prefs.place == key else ''}{places[key]}",
+                        callback_data=f"filter:place:{key}",
+                    )
+                    for key in ("kz", "remote")
+                ],
+                [
+                    InlineKeyboardButton(
+                        text=f"{'✅' if prefs.no_experience else '▫️'} Без опыта",
+                        callback_data="filter:experience",
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        text=f"{'✅ ' if prefs.minimum_score == n else ''}От {n}",
+                        callback_data=f"filter:score:{n}",
+                    )
+                    for n in (55, 70, 85)
+                ],
+                [InlineKeyboardButton(text="Сбросить фильтры", callback_data="filter:reset")],
+                [InlineKeyboardButton(text="⭐ Показать вакансии", callback_data="best")],
+            ]
+        )
+        return text, InlineKeyboardMarkup(inline_keyboard=rows), notice
+
     async def act(self, action: str, vacancy_id: int) -> tuple[str, bool | None]:
         """Handle a vacancy button; returns the toast text and the new saved state."""
         try:
@@ -451,6 +558,23 @@ def create_dispatcher(settings: Settings, commands: Commands, channel_ingestor=N
         except Exception as exc:
             log.error("callback_failed error_type=%s", type(exc).__name__)
 
+    async def handle_filter(callback: CallbackQuery) -> None:
+        try:
+            text, keyboard, notice = await commands.filter_menu(
+                (callback.data or "").removeprefix("filter:")
+            )
+            await callback.answer(notice)
+            if isinstance(callback.message, Message):
+                try:
+                    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard)
+                except TelegramBadRequest as exc:
+                    if "message is not modified" not in str(exc).lower():
+                        raise
+        except ValueError:
+            await callback.answer("Не удалось применить фильтр", show_alert=True)
+        except Exception as exc:
+            log.error("filter_failed error_type=%s", type(exc).__name__)
+
     async def handle_action(callback: CallbackQuery) -> None:
         match = ACTION.fullmatch(callback.data or "")
         try:
@@ -474,6 +598,7 @@ def create_dispatcher(settings: Settings, commands: Commands, channel_ingestor=N
     router.message.register(handle_message, Command(*COMMANDS.keys()))
     router.callback_query.register(handle_callback, F.data.in_(set(COMMANDS)))
     router.callback_query.register(handle_action, F.data.regexp(ACTION))
+    router.callback_query.register(handle_filter, F.data.startswith("filter:"))
     if channel_ingestor is not None:
 
         async def handle_channel(message: Message) -> None:

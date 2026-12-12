@@ -59,6 +59,8 @@ class Vacancy(Base):
     fingerprint: Mapped[str | None] = mapped_column(String(40), index=True)
     # Lower is more authoritative: 0 employer/ATS, 1 aggregator feed, 2 channel, 3 web index.
     source_rank: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
+    category: Mapped[str] = mapped_column(String(24), default="backend", server_default="backend")
+    no_work_experience: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class NotificationSlot(Base):

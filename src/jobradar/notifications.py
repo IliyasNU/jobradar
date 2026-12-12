@@ -71,11 +71,13 @@ class NotificationService:
             # Any lifetime reservation of the same posting (from any source) or any view
             # prevents another slot reserving it again.
             reserved, viewed = self.repo.group_notified(), self.repo.group_viewed()
+            preferences = await self.repo.preferences()
+            minimum = max(self.repo.settings.min_relevance_score, preferences.minimum_score)
             rows = list(
                 await session.scalars(
                     select(Vacancy)
                     .where(
-                        *self.repo.eligible(),
+                        *self.repo.eligible(minimum, preferences=preferences),
                         ~reserved,
                         ~viewed,
                     )
@@ -87,12 +89,27 @@ class NotificationService:
                 )
             )
             for vacancy in rows:
-                session.add(
-                    Notification(
+                await session.execute(
+                    insert(Notification)
+                    .values(
                         vacancy_id=vacancy.id,
                         slot_id=slot_id,
                         scheduled_at=slot_time,
                         status="queued",
+                    )
+                    .on_conflict_do_update(
+                        constraint="uq_notification_vacancy_type",
+                        set_={
+                            "slot_id": slot_id,
+                            "scheduled_at": slot_time,
+                            "status": "queued",
+                            "attempts": 0,
+                            "last_error": None,
+                            "claimed_at": None,
+                            "created_at": utcnow(),
+                        },
+                        where=(Notification.status == "cancelled")
+                        & (Notification.last_error == "filters_changed"),
                     )
                 )
             slot.outcome = "queued" if rows else "empty"
@@ -140,6 +157,9 @@ class NotificationService:
                     if row.attempts >= self.repo.settings.outbox_max_attempts:
                         row.status, row.last_error = "failed", "attempt_limit"
                         continue
+                    if not await self.repo.matches_preferences(vacancy, automatic=True):
+                        row.status, row.last_error = "cancelled", "filters_changed"
+                        continue
                     row.status, row.claimed_at = "sending", now
                     row.attempts += 1
                     notification_id, attempts = row.id, row.attempts
@@ -173,6 +193,13 @@ class NotificationService:
                     await self.repo.upsert(fresh, match)
                     async with self.repo.db.sessions() as session:
                         vacancy = await session.get(Vacancy, vacancy.id)
+                    # Filters may change while a provider refresh is in flight.
+                    if not await self.repo.matches_preferences(vacancy, automatic=True):
+                        async with self.repo.db.sessions() as session, session.begin():
+                            row = await session.get(Notification, notification_id)
+                            row.status, row.last_error = "cancelled", "filters_changed"
+                            row.attempts -= 1
+                        continue
                     # Pause can be requested during provider IO.
                     if await self.repo.paused():
                         async with self.repo.db.sessions() as session, session.begin():

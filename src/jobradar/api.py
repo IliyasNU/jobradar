@@ -13,6 +13,7 @@ from jobradar.config import Settings, get_settings
 from jobradar.logging import configure_logging
 from jobradar.models import Vacancy, utcnow
 from jobradar.notifications import DeliveryError
+from jobradar.preferences import VacancyFilters
 from jobradar.providers.hh import ProviderError
 from jobradar.quality import source_home, source_label
 from jobradar.repository import Place, Repository, Sort
@@ -144,6 +145,16 @@ def create_app(settings: Settings | None = None, resources: Resources | None = N
             source: source_label(source, companies.get(source)) for source in status["health"]
         }
         return status
+
+    @app.get("/api/v1/preferences", response_model=VacancyFilters, dependencies=protected)
+    async def preferences(r: Annotated[Resources, Depends(res)]) -> VacancyFilters:
+        return await r.repo.preferences()
+
+    @app.put("/api/v1/preferences", response_model=VacancyFilters, dependencies=protected)
+    async def set_preferences(
+        body: VacancyFilters, r: Annotated[Resources, Depends(res)]
+    ) -> VacancyFilters:
+        return await r.repo.set_preferences(body)
 
     @app.post("/api/v1/collect", dependencies=protected)
     async def collect(

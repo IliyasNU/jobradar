@@ -3,6 +3,8 @@
 (() => {
   const PAGE = 20;
   const VIEWS = ["feed", "saved", "hidden", "sources"];
+  const CATEGORIES = ["backend", "ml_ai", "data_science", "data_analyst", "data_engineering"];
+  const defaultPreferences = () => ({ categories: [...CATEGORIES], place: null, no_experience: false, minimum_score: 70 });
   const KIND_LABELS = {
     greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters",
     wordpress: "Карьерный сайт", hh: "HeadHunter", himalayas: "Himalayas", jobicy: "Jobicy",
@@ -18,6 +20,9 @@
     view: "feed",
     tz: "Asia/Almaty",
     overview: null,
+    preferences: null,
+    preferenceDirty: false,
+    preferenceDraft: defaultPreferences(),
     filters: { q: "", sort: "best", place: "", min: null, unseen: false },
     lists: {
       feed: { offset: 0, total: 0, seq: 0 },
@@ -190,6 +195,13 @@
     } catch (error) {
       failed(error, "Не удалось загрузить состояние");
     }
+    try {
+      await loadPreferences();
+    } catch (error) {
+      setPreferenceStatus("Не удалось загрузить фильтры. Обновите страницу перед изменением.", true);
+      $("preferences-save").disabled = $("preferences-reset").disabled = true;
+      failed(error, "Не удалось загрузить фильтры");
+    }
     route();
   }
 
@@ -232,7 +244,7 @@
   function fillScores(thresholds) {
     const select = $("min-score");
     if (select.options.length) return;
-    const values = [...new Set([thresholds.store, 60, 65, thresholds.notify, 75, 80, 85, 90])]
+    const values = [...new Set([thresholds.store, 60, 65, thresholds.notify, 75, 80, 85, 90, state.preferenceDraft.minimum_score])]
       .filter((v) => v >= thresholds.store && v <= 100)
       .sort((a, b) => a - b);
     for (const value of values) {
@@ -279,8 +291,6 @@
       const saved = JSON.parse(localStorage.getItem("jobradar.filters") || "{}");
       if (typeof saved.q === "string") state.filters.q = saved.q.slice(0, 60);
       if (["best", "latest"].includes(saved.sort)) state.filters.sort = saved.sort;
-      if (["", "astana", "almaty", "kz", "remote"].includes(saved.place)) state.filters.place = saved.place;
-      if (Number.isInteger(saved.min)) state.filters.min = saved.min;
       state.filters.unseen = saved.unseen === true;
     } catch { /* ignore broken storage */ }
     $("q").value = state.filters.q;
@@ -289,7 +299,8 @@
   }
 
   function saveFilters() {
-    try { localStorage.setItem("jobradar.filters", JSON.stringify(state.filters)); } catch { /* private mode */ }
+    const { q, sort, unseen } = state.filters;
+    try { localStorage.setItem("jobradar.filters", JSON.stringify({ q, sort, unseen })); } catch { /* private mode */ }
   }
 
   function syncFilterButtons() {
@@ -297,7 +308,7 @@
       b.setAttribute("aria-checked", String(b.dataset.sort === state.filters.sort));
     }
     for (const b of document.querySelectorAll("[data-place]")) {
-      b.setAttribute("aria-checked", String(b.dataset.place === state.filters.place));
+      b.setAttribute("aria-checked", String(b.dataset.place === (state.preferenceDraft.place || "")));
     }
   }
 
@@ -307,12 +318,70 @@
     loadList("feed", true);
   }
 
+  function setPreferenceStatus(message, error = false) {
+    const status = $("preferences-status");
+    status.textContent = message;
+    status.className = error ? "small error" : "muted small";
+  }
+
+  function syncPreferences() {
+    const prefs = state.preferenceDraft;
+    for (const checkbox of document.querySelectorAll("[data-category]")) {
+      checkbox.checked = prefs.categories.includes(checkbox.dataset.category);
+      checkbox.disabled = checkbox.checked && prefs.categories.length === 1;
+    }
+    $("no-experience").checked = prefs.no_experience;
+    const score = $("min-score");
+    if (![...score.options].some((option) => Number(option.value) === prefs.minimum_score)) {
+      score.append(h("option", { value: prefs.minimum_score }, String(prefs.minimum_score)));
+    }
+    score.value = String(prefs.minimum_score);
+    syncFilterButtons();
+  }
+
+  function preferencesEdited() {
+    state.preferenceDirty = true;
+    syncPreferences();
+    setPreferenceStatus("Есть изменения — нажмите «Сохранить фильтры».");
+  }
+
+  async function loadPreferences() {
+    state.preferences = await api("/api/v1/preferences");
+    state.preferenceDraft = { ...state.preferences, categories: [...state.preferences.categories] };
+    state.filters.place = state.preferences.place || "";
+    state.filters.min = state.preferences.minimum_score;
+    state.preferenceDirty = false;
+    syncPreferences();
+    const threshold = Math.max(state.overview?.thresholds.notify || 70, state.preferences.minimum_score);
+    $("preferences-save").disabled = $("preferences-reset").disabled = false;
+    setPreferenceStatus(`Сохранено. Автоуведомления — от ${threshold} баллов.`);
+  }
+
+  async function applyPreferences(reset = false) {
+    if (!reset && !state.preferenceDraft.categories.length) {
+      setPreferenceStatus("Выберите хотя бы одно направление.", true);
+      return;
+    }
+    const save = $("preferences-save"), clear = $("preferences-reset");
+    save.disabled = clear.disabled = true;
+    try {
+      const body = reset ? defaultPreferences() : state.preferenceDraft;
+      await api("/api/v1/preferences", { method: "PUT", body });
+      await loadPreferences();
+      $("random-slot").replaceChildren();
+      await loadList("feed", true);
+      toast("Фильтры сохранены для просмотра и уведомлений.");
+    } catch (error) {
+      if (!(error instanceof AuthError)) setPreferenceStatus(`Не удалось сохранить: ${error.message}`, true);
+    } finally {
+      save.disabled = clear.disabled = false;
+    }
+  }
+
   function feedQuery(offset) {
     const f = state.filters;
     const params = new URLSearchParams({ view: "feed", limit: PAGE, offset, sort: f.sort });
-    if (f.min !== null) params.set("minimum_score", f.min);
     if (f.q.trim()) params.set("keyword", f.q.trim());
-    if (f.place) params.set("place", f.place);
     if (f.unseen) params.set("unseen", "true");
     return params;
   }
@@ -719,12 +788,28 @@
       b.addEventListener("click", () => { state.filters.sort = b.dataset.sort; filtersChanged(); });
     }
     for (const b of document.querySelectorAll("[data-place]")) {
-      b.addEventListener("click", () => { state.filters.place = b.dataset.place; filtersChanged(); });
+      b.addEventListener("click", () => {
+        state.preferenceDraft.place = b.dataset.place || null;
+        preferencesEdited();
+      });
     }
     $("min-score").addEventListener("change", () => {
-      state.filters.min = Number($("min-score").value);
-      filtersChanged();
+      state.preferenceDraft.minimum_score = Number($("min-score").value);
+      preferencesEdited();
     });
+    for (const checkbox of document.querySelectorAll("[data-category]")) {
+      checkbox.addEventListener("change", () => {
+        state.preferenceDraft.categories = [...document.querySelectorAll("[data-category]:checked")]
+          .map((input) => input.dataset.category);
+        preferencesEdited();
+      });
+    }
+    $("no-experience").addEventListener("change", () => {
+      state.preferenceDraft.no_experience = $("no-experience").checked;
+      preferencesEdited();
+    });
+    $("preferences-save").addEventListener("click", () => applyPreferences());
+    $("preferences-reset").addEventListener("click", () => applyPreferences(true));
     $("unseen").addEventListener("change", () => {
       state.filters.unseen = $("unseen").checked;
       filtersChanged();
@@ -748,7 +833,15 @@
       }
     });
     setInterval(() => {
-      if (document.visibilityState === "visible" && !$("app").hidden) loadOverview().catch(() => {});
+      if (document.visibilityState === "visible" && !$("app").hidden) {
+        loadOverview().catch(() => {});
+        if (!state.preferenceDirty) {
+          const previous = JSON.stringify(state.preferences);
+          loadPreferences().then(() => {
+            if (previous !== JSON.stringify(state.preferences) && state.view === "feed") loadList("feed", true);
+          }).catch(() => {});
+        }
+      }
     }, 60_000);
   }
 

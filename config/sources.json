@@ -76,7 +76,7 @@
           "seniority": "Entry-level"
         },
         {
-          "q": "software engineer",
+          "q": "data analyst",
           "seniority": "Entry-level"
         },
         {
@@ -104,8 +104,8 @@
           "employment_type": "Intern"
         },
         {
-          "q": "artificial intelligence",
-          "seniority": "Entry-level"
+          "q": "data analyst",
+          "employment_type": "Intern"
         }
       ]
     },
@@ -130,14 +130,16 @@
         "https://career.habr.com/vacancies/rss?q=python&qid=3&type=all",
         "https://career.habr.com/vacancies/rss?q=data%20scientist&qid=1&type=all",
         "https://career.habr.com/vacancies/rss?q=machine%20learning&qid=1&type=all",
-        "https://career.habr.com/vacancies/rss?q=data%20science&qid=3&type=all"
+        "https://career.habr.com/vacancies/rss?q=data%20science&qid=3&type=all",
+        "https://career.habr.com/vacancies/rss?q=data%20analyst&qid=1&type=all",
+        "https://career.habr.com/vacancies/rss?q=data%20analyst&qid=3&type=all"
       ]
     }
   ],
   "linkedin_search_enabled": true,
   "linkedin_queries": [
     "junior Python backend Kazakhstan",
-    "software engineering intern Kazakhstan",
+    "data analyst internship Kazakhstan",
     "Python developer Astana",
     "junior Python developer Almaty",
     "backend intern Astana",
@@ -146,7 +148,7 @@
     "machine learning intern Kazakhstan",
     "data science intern Kazakhstan",
     "junior data scientist Kazakhstan",
-    "ML internship Astana",
+    "entry level data analyst no experience Kazakhstan",
     "data science internship remote Kazakhstan"
   ]
 }

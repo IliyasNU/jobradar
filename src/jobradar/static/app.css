@@ -83,6 +83,14 @@ h2 { font-size: 1.05rem; margin-bottom: 10px; }
 .btn[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 
 /* Login */
+.category-filters { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; flex-basis: 100%; min-width: 0; }
+.category-filters legend { padding: 0 5px; font-weight: 600; }
+.category-options { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.category-options label { white-space: normal; }
+.preferences-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }
+.preferences-hint { flex-basis: 100%; margin: 0; }
+.preferences-actions [role="status"].error { color: var(--bad); }
+
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
 .login-card {
   width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border);

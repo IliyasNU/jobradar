@@ -54,6 +54,16 @@
       <form id="filters" class="filters" role="search">
         <input id="q" type="search" placeholder="Поиск: fastapi, стажировка, Django…" maxlength="60"
                aria-label="Поиск по названию и описанию" autocomplete="off">
+        <fieldset id="category-filters" class="category-filters">
+          <legend>Какие вакансии искать — выберите хотя бы одно направление</legend>
+          <div class="category-options">
+            <label class="inline check"><input type="checkbox" data-category="backend"> Python / Backend</label>
+            <label class="inline check"><input type="checkbox" data-category="ml_ai"> ML / AI</label>
+            <label class="inline check"><input type="checkbox" data-category="data_science"> Data Science</label>
+            <label class="inline check"><input type="checkbox" data-category="data_analyst"> Data Analyst</label>
+            <label class="inline check"><input type="checkbox" data-category="data_engineering"> Data Engineering</label>
+          </div>
+        </fieldset>
         <div class="segmented" role="radiogroup" aria-label="Сортировка">
           <button type="button" data-sort="best" role="radio">Лучшие</button>
           <button type="button" data-sort="latest" role="radio">Свежие</button>
@@ -69,6 +79,15 @@
           <select id="min-score" aria-label="Минимальное совпадение"></select>
         </label>
         <label class="inline check"><input id="unseen" type="checkbox"> Только новые</label>
+        <label class="inline check"><input id="no-experience" type="checkbox"> Без обязательного опыта</label>
+        <div class="preferences-actions">
+          <button id="preferences-save" type="button" class="btn primary" disabled>Сохранить фильтры</button>
+          <button id="preferences-reset" type="button" class="btn ghost" disabled>Сбросить фильтры</button>
+          <span id="preferences-status" class="muted small" role="status" aria-live="polite"></span>
+        </div>
+        <p class="preferences-hint muted small">Направления, место, опыт и порог сохраняются для просмотра и автоуведомлений.
+          Поиск по словам, сортировка и «Только новые» меняют только эту ленту.
+          Фильтры не запускают сбор и не расходуют бюджет источников.</p>
         <button id="random" type="button" class="btn small">🎲 Случайная</button>
       </form>
       <div id="random-slot"></div>
@@ -78,12 +97,14 @@
     </section>
 
     <section id="view-saved" class="view" role="tabpanel" aria-labelledby="tab-saved" hidden>
+      <p class="muted small">Личный архив избранного — здесь видны сохранённые записи всех направлений.</p>
       <p id="saved-summary" class="summary"></p>
       <div id="saved-list" class="list"></div>
       <button id="saved-more" type="button" class="btn wide" hidden>Показать ещё</button>
     </section>
 
     <section id="view-hidden" class="view" role="tabpanel" aria-labelledby="tab-hidden" hidden>
+      <p class="muted small">Все скрытые записи, независимо от текущих фильтров ленты.</p>
       <p id="hidden-summary" class="summary"></p>
       <div id="hidden-list" class="list"></div>
       <button id="hidden-more" type="button" class="btn wide" hidden>Показать ещё</button>

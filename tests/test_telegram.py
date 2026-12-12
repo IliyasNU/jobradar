@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,6 +10,7 @@ from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
 from jobradar.models import Vacancy, utcnow
 from jobradar.notifications import DeliveryError
+from jobradar.preferences import CATEGORY_LABELS, VacancyFilters
 from jobradar.telegram import (
     Commands,
     PrivateAdminMiddleware,
@@ -16,6 +18,125 @@ from jobradar.telegram import (
     create_dispatcher,
     render_vacancy,
 )
+
+
+def filter_commands(settings, prefs=None):
+    current = prefs or VacancyFilters()
+
+    async def get():
+        return current.model_copy(deep=True)
+
+    async def put(value):
+        nonlocal current
+        current = value.model_copy(deep=True)
+        return current
+
+    repo = SimpleNamespace(
+        settings=settings,
+        preferences=AsyncMock(side_effect=get),
+        set_preferences=AsyncMock(side_effect=put),
+    )
+    sender = SimpleNamespace(send_text=AsyncMock())
+    return Commands(repo, sender), repo, sender
+
+
+async def test_filter_menu_persists_categories_and_both_scopes(settings):
+    commands, repo, sender = filter_commands(settings)
+    await commands.execute("filters")
+    text, keyboard = sender.send_text.await_args.args
+    assert "веб-ленте и рассылке" in text
+    assert "не тратят запросы" in text
+    assert any(
+        button.callback_data == "filter:category:data_analyst"
+        for row in keyboard.inline_keyboard
+        for button in row
+    )
+    await commands.filter_menu("category:backend")
+    assert "backend" not in (await repo.preferences()).categories
+    await commands.filter_menu("experience")
+    await commands.filter_menu("place:kz")
+    text, _, _ = await commands.filter_menu("score:55")
+    prefs = await repo.preferences()
+    assert prefs.no_experience and prefs.place == "kz" and prefs.minimum_score == 55
+    assert "автоуведомления: от 70" in text
+
+
+async def test_filter_menu_cannot_disable_last_category_and_reset_is_complete(settings):
+    commands, repo, _ = filter_commands(
+        settings,
+        VacancyFilters(
+            categories=["data_analyst"],
+            place="remote",
+            no_experience=True,
+            minimum_score=85,
+        ),
+    )
+    _, _, notice = await commands.filter_menu("category:data_analyst")
+    assert "хотя бы одно" in notice
+    repo.set_preferences.assert_not_awaited()
+    await commands.filter_menu("reset")
+    assert (await repo.preferences()).categories == list(CATEGORY_LABELS)
+    assert (await repo.preferences()).model_dump() == VacancyFilters().model_dump()
+
+
+async def test_concurrent_filter_taps_keep_both_category_changes(settings):
+    current = VacancyFilters()
+
+    async def get():
+        snapshot = current.model_copy(deep=True)
+        await asyncio.sleep(0)  # Model a database read that lets another callback start.
+        return snapshot
+
+    async def put(value):
+        nonlocal current
+        await asyncio.sleep(0)
+        current = value.model_copy(deep=True)
+        return current
+
+    repo = SimpleNamespace(settings=settings, preferences=get, set_preferences=put)
+    commands = Commands(repo, SimpleNamespace())
+    await asyncio.gather(
+        commands.filter_menu("category:backend"),
+        commands.filter_menu("category:ml_ai"),
+    )
+    assert current.categories == ["data_science", "data_analyst", "data_engineering"]
+
+
+@pytest.mark.parametrize("action", ["category:unknown", "place:unknown", "score:1", "anything"])
+async def test_invalid_filter_callback_does_not_change_settings(settings, action):
+    commands, repo, _ = filter_commands(settings)
+    with pytest.raises(ValueError):
+        await commands.filter_menu(action)
+    repo.set_preferences.assert_not_awaited()
+
+
+async def test_filter_callback_requires_owner_and_edits_existing_menu(settings):
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Фильтры", callback_data="filters")]]
+    )
+    commands = SimpleNamespace(
+        execute=AsyncMock(),
+        filter_menu=AsyncMock(return_value=("Фильтры сохранены", keyboard, "Сохранено")),
+    )
+    dispatcher = create_dispatcher(settings, commands)
+    bot = Bot("123456:unit-test-not-a-real-token")
+    bot.session = AsyncMock()
+    try:
+        for update_id, owner in enumerate([999, 123456], start=1):
+            callback = CallbackQuery(
+                id=str(update_id),
+                from_user=User(id=owner, is_bot=False, first_name="Owner"),
+                chat_instance="1",
+                message=message(owner, owner),
+                data="filter:experience",
+            )
+            await dispatcher.feed_update(bot, Update(update_id=update_id, callback_query=callback))
+        commands.filter_menu.assert_awaited_once_with("experience")
+        commands.execute.assert_not_awaited()
+    finally:
+        await bot.session.close()
 
 
 def message(user_id=123456, chat_id=123456, text="/random", chat_type="private"):

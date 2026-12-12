@@ -2,8 +2,9 @@ import re
 from dataclasses import dataclass
 
 from jobradar.config import Settings
+from jobradar.experience import accepts_no_work_experience, is_company_history_clause
 from jobradar.quality import non_vacancy_reason
-from jobradar.roles import is_ai_data_role
+from jobradar.roles import is_ai_data_role, is_data_analyst_role
 from jobradar.schemas import NormalizedVacancy
 from jobradar.search import SearchConfig
 
@@ -33,6 +34,18 @@ AI_SKILLS = {
     "Git": SKILLS["Git"],
     "Docker": SKILLS["Docker"],
 }
+ANALYST_SKILLS = {
+    "SQL": AI_SKILLS["SQL"],
+    "Excel": r"\bexcel\b|эксель",
+    "Power BI": r"\bpower\s*bi\b",
+    "Tableau": r"\btableau\b",
+    "Python": SKILLS["Python"],
+    "pandas": AI_SKILLS["pandas"],
+    "Statistics": AI_SKILLS["Statistics"],
+    "Data visualization": r"\bdata visuali[sz]ation\b|визуализаци\w* данных",
+    "Google Sheets": r"\bgoogle sheets\b|гугл.?таблиц",
+    "Git": SKILLS["Git"],
+}
 SENIOR = (
     r"\b(senior|sr\.?|staff|principal|lead|architect|engineering manager|teamlead)\b|"
     r"старш|ведущ|руководител|архитектор|тимлид"
@@ -60,6 +73,9 @@ def has(pattern: str, text: str) -> bool:
 
 def required_three_plus(text: str) -> bool:
     # Only explicit experience requirements, not a product's age or team size.
+    text = " ".join(
+        clause for clause in re.split(r"[.;\n]", text) if not is_company_history_clause(clause)
+    )
     text = re.sub(r"\b([0-2])\s*(?:[-–]|to)\s*\d+", r"\1", text, flags=re.I)
     patterns = [
         r"(?:experience|опыт)[^.;\n\d]{0,60}"
@@ -159,6 +175,12 @@ class Matcher:
         junior = has(JUNIOR, title)
         entry_level = has(r"нет опыта|no experience|entry|intern|стаж|junior|graduate", experience)
         ai_data = is_ai_data_role(title)
+        analyst = is_data_analyst_role(title)
+        analyst_entry = analyst and accepts_no_work_experience(title, experience, description)
+        if analyst and not analyst_entry:
+            return reject(
+                "Data Analyst: требуется опыт работы или начальный уровень не подтверждён"
+            )
         ai_entry = ai_data and (junior or intern or entry_level)
         if ai_data and not ai_entry and not (has(ENGINEER, title) or backend):
             return reject("ML/AI/Data Science: начальный уровень не подтверждён")
@@ -168,7 +190,7 @@ class Matcher:
             r"машинн.*обуч|инженер данных",
             title,
         )
-        if not ai_entry and (
+        if not (ai_entry or analyst_entry) and (
             not engineering or not (python or backend or (junior and has(r"software", title)))
         ):
             return reject("Недостаточное пересечение с Python/backend")
@@ -188,15 +210,15 @@ class Matcher:
             role = 0.8 if junior or intern else 0.65
         elif has(r"full.?stack", title):
             role = 0.9
-        if ai_entry:
+        if ai_entry or analyst_entry:
             role = 0.9
-        skill_patterns = AI_SKILLS if ai_entry else SKILLS
+        skill_patterns = ANALYST_SKILLS if analyst_entry else AI_SKILLS if ai_entry else SKILLS
         found = tuple(name for name, pattern in skill_patterns.items() if has(pattern, text))
         # Skills in title / explicit key_skills have stronger evidence than incidental prose.
         strong = f"{title} {' '.join(v.skills)}"
         stack_units = sum(1.0 if has(skill_patterns[s], strong) else 0.5 for s in found)
         stack = min(1.0, stack_units / 5)
-        exp = 1.0 if junior or intern or entry_level else 0.45
+        exp = 1.0 if junior or intern or entry_level or analyst_entry else 0.45
         if has(r"1.*3|1.*2|one.*two", experience) and not (junior or intern):
             exp = 0.4
         other = min(
@@ -222,13 +244,21 @@ class Matcher:
             if top is not None and top < self.settings.salary_minimum:
                 return reject("Указанная зарплата ниже настроенного порога")
         role_label = (
-            "ML/AI/Data Science: стажировка или начальная роль" if ai_entry else "Инженерная роль"
+            "Data Analyst: начальная роль без обязательного опыта работы"
+            if analyst_entry
+            else "ML/AI/Data Science: стажировка или начальная роль"
+            if ai_entry
+            else "Инженерная роль"
         )
         reason = f"{role_label}; {geo[1]}; "
-        fallback_stack = "не указан" if ai_entry else "частичное backend-пересечение"
+        fallback_stack = (
+            "не указан" if ai_entry or analyst_entry else "частичное backend-пересечение"
+        )
         reason += "стек: " + (", ".join(found) if found else fallback_stack)
         reason += (
-            "; начинающий уровень" if junior or intern or entry_level else "; опыт требует проверки"
+            "; начинающий уровень"
+            if junior or intern or entry_level or analyst_entry
+            else "; опыт требует проверки"
         )
         if not description:
             reason += "; описание отсутствует"

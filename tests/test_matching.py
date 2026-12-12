@@ -3,8 +3,115 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
+from jobradar.experience import accepts_no_work_experience
 from jobradar.matching import Matcher
+from jobradar.roles import is_data_analyst_role
 from jobradar.search import SearchConfig
+
+
+@pytest.mark.parametrize(
+    "title,experience,description",
+    [
+        ("Data Analyst Intern", None, "SQL, Excel, Power BI and statistics. Mentorship."),
+        ("Junior Data Analyst", None, "SQL, Tableau, Excel. No work experience required."),
+        ("Entry-level Data Analyst", None, "SQL, Excel, Power BI and statistics."),
+        ("Аналитик данных", "noExperience", "SQL, Excel, статистика, визуализация данных."),
+        ("Стажёр аналитик данных", None, "SQL, Excel, Power BI. Опыт учебных проектов."),
+        ("Data Analyst", "0–1 years", "SQL, Excel and Tableau."),
+        ("Junior Data Analyst", None, "One year academic experience in coursework projects."),
+        ("Data Analyst Intern", None, "SQL. 1 year commercial experience preferred."),
+        ("Data Analyst Intern", None, "Our company has 10 years of experience. SQL and Excel."),
+        ("Junior Data Analyst", None, "Salary: 300000 KZT. Mentorship from senior analysts."),
+    ],
+)
+def test_data_analyst_entry_without_backend(settings, vacancy, title, experience, description):
+    v = vacancy.model_copy(
+        update={
+            "title": title,
+            "experience_requirement": experience,
+            "description": description,
+            "skills": ["SQL", "Excel", "Power BI", "Statistics"],
+        }
+    )
+    match = Matcher(settings, SearchConfig()).evaluate(v)
+    assert match.eligible and match.score >= 70
+    assert "Data Analyst" in match.reason and "SQL" in match.skills
+    assert "FastAPI" not in match.skills
+
+
+@pytest.mark.parametrize(
+    "experience,description",
+    [
+        ("between1And3", "SQL and Excel. Mentorship."),
+        ("От 1 года до 3 лет", "SQL and Excel."),
+        (None, "Requires 1+ years of commercial experience with SQL."),
+        (None, "Опыт работы от 6 месяцев. SQL, Excel."),
+        (None, "At least one year as a data analyst. SQL."),
+        (None, "SQL experience minimum 1 year; Python preferred."),
+        (None, "Prior professional experience is required. SQL."),
+        (None, "Требуется коммерческий опыт от года."),
+        (None, "1 year SQL experience required, Python is preferred."),
+        (None, "1 year work experience required, 2 years preferred."),
+        (None, "No experience in Python required, 1 year commercial experience required."),
+        (None, "Required 1 year experience and 2 years preferred."),
+        (None, "No experience in Python required and 1 year work experience required."),
+    ],
+)
+def test_data_analyst_rejects_required_work_even_junior(settings, vacancy, experience, description):
+    v = vacancy.model_copy(
+        update={
+            "title": "Junior Data Analyst",
+            "experience_requirement": experience,
+            "description": description,
+            "skills": ["SQL", "Excel"],
+        }
+    )
+    assert not Matcher(settings, SearchConfig()).evaluate(v).eligible
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Business Analyst Intern",
+        "Junior Systems Analyst",
+        "Financial Analyst Intern",
+        "Sales Analyst Intern",
+        "Product Analyst Intern",
+    ],
+)
+def test_unrelated_analyst_is_not_data_analyst(title):
+    assert not is_data_analyst_role(title)
+
+
+@pytest.mark.parametrize(
+    "location,description,country",
+    [
+        ("Remote", "SQL, Excel. Remote US only.", None),
+        ("Remote", "SQL, Excel. Remote.", None),
+        ("Astana", "SQL, Excel. Must reside in the EU.", "Kazakhstan"),
+    ],
+)
+def test_data_analyst_requires_kazakhstan_access(settings, vacancy, location, description, country):
+    v = vacancy.model_copy(
+        update={
+            "title": "Data Analyst Intern",
+            "experience_requirement": None,
+            "location": location,
+            "description": description,
+            "country": country,
+        }
+    )
+    assert not Matcher(settings, SearchConfig()).evaluate(v).eligible
+
+
+def test_no_experience_unknown_is_not_evidence():
+    assert not accepts_no_work_experience("Data Analyst", None, "SQL and Excel.")
+    assert accepts_no_work_experience(
+        "Data Analyst", None, "SQL and Excel. No experience required."
+    )
+    assert not accepts_no_work_experience("Data Analyst", None, "Высшее образование не требуется.")
+    assert not accepts_no_work_experience("Data Analyst", None, "SQL не обязателен.")
+    assert accepts_no_work_experience("Аналитик данных", None, "Опыт работы не требуется.")
 
 
 def test_strong_python_backend(settings, vacancy):
