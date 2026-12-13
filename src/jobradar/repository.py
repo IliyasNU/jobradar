@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -58,6 +59,8 @@ class Stored:
 class Repository:
     def __init__(self, db: Database, settings: Settings):
         self.db, self.settings = db, settings
+        # One worker owns Telegram. Manual commands and the outbox share its repository.
+        self.telegram_delivery = asyncio.Lock()
 
     async def consume_web_login(self, nonce: str, expires: int, now: int) -> bool:
         key = "web_login_tokens_used"
@@ -349,10 +352,16 @@ class Repository:
         *,
         place: Place | None = None,
         unseen: bool = False,
+        seen_only: bool = False,
+        below_threshold: bool = False,
     ) -> tuple[list[Vacancy], int]:
         preferences = await self.preferences()
         minimum = preferences.minimum_score if minimum is None else minimum
+        if below_threshold:
+            minimum = self.settings.storage_min_score
         filters = list(self.eligible(minimum, preferences=preferences))
+        if below_threshold:
+            filters.append(Vacancy.relevance_score < preferences.minimum_score)
         if place:
             where = func.concat_ws(
                 " ", Vacancy.location, Vacancy.country, Vacancy.employment_format
@@ -360,6 +369,8 @@ class Repository:
             filters.append(where.regexp_match(PLACE_PATTERNS[place], "i"))
         if unseen:
             filters.append(~self.seen())
+        if seen_only:
+            filters.append(self.seen())
         if keyword:
             literal = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{literal}%"
@@ -377,6 +388,8 @@ class Repository:
             order = (recent, Vacancy.id.desc())
         async with self.db.sessions() as session:
             total = await session.scalar(select(func.count(Vacancy.id)).where(*filters))
+            if limit == 0:
+                return [], total or 0
             rows = await session.scalars(
                 select(Vacancy).where(*filters).order_by(*order).limit(limit).offset(offset)
             )
@@ -384,15 +397,13 @@ class Repository:
 
     async def random(self) -> Vacancy | None:
         preferences = await self.preferences()
-        viewed, sent = self.group_viewed(), self.group_notified("sent")
         async with self.db.sessions() as session:
             return await session.scalar(
                 select(Vacancy)
-                .where(*self.eligible(preferences.minimum_score, preferences=preferences))
-                .order_by(
-                    or_(viewed, sent).asc(),
-                    func.random(),
+                .where(
+                    *self.eligible(preferences.minimum_score, preferences=preferences), ~self.seen()
                 )
+                .order_by(func.random())
                 .limit(1)
             )
 

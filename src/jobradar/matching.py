@@ -153,6 +153,8 @@ class Matcher:
         not_job = non_vacancy_reason(v.title, v.description, v.source)
         if not_job:
             return reject(not_job)
+        if has(r"\b(?:technical support engineer|help[ -]?desk)\b|инженер техподдержки", title):
+            return reject("Техническая поддержка вне выбранных направлений")
         if has(SENIOR, title):
             return reject("Требуется старший специалист")
         level = (v.experience_requirement or "").lower()

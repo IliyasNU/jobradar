@@ -9,6 +9,13 @@ from jobradar.roles import is_data_analyst_role
 from jobradar.search import SearchConfig
 
 
+def test_support_is_not_backend_even_if_python_mentioned(settings, vacancy):
+    job = vacancy.model_copy(
+        update={"title": "Technical Support Engineer (L1/Frontline Support), APAC"}
+    )
+    assert not Matcher(settings, SearchConfig()).evaluate(job).eligible
+
+
 @pytest.mark.parametrize(
     "title,experience,description",
     [

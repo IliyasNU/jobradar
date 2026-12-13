@@ -593,7 +593,10 @@
       slot.replaceChildren(card);
       card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (error) {
-      if (error.status === 404) toast("Подходящих вакансий пока нет. Поиск продолжается.");
+      if (error.status === 404) {
+        slot.replaceChildren();
+        toast("Новых вакансий по этим фильтрам пока нет. Поиск продолжается.");
+      }
       else failed(error, "Не удалось получить вакансию");
     }
   }

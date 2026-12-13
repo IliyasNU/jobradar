@@ -279,6 +279,7 @@ async def test_random_card_marks_view(browser, rig):
     await rig.collector.run()
     card = (await browser.get("/api/v1/cards/random", headers=WEB)).json()
     assert card["source_label"] == "HeadHunter"
+    assert (await browser.get("/api/v1/cards/random", headers=WEB)).status_code == 404
     assert (await browser.get("/api/v1/cards?unseen=true", headers=WEB)).json()["total"] == 0
 
 

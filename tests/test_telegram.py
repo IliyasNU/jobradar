@@ -219,6 +219,7 @@ async def test_vacancy_commands(command, settings):
     repo = SimpleNamespace(
         settings=settings,
         random=AsyncMock(return_value=vacancy),
+        telegram_delivery=asyncio.Lock(),
         listing=AsyncMock(return_value=([vacancy], 1)),
         view=AsyncMock(),
     )
@@ -227,7 +228,8 @@ async def test_vacancy_commands(command, settings):
     sender.send.assert_awaited_once_with(vacancy)
     repo.view.assert_awaited_once_with(1, "manual")
     if command != "random":
-        repo.listing.assert_awaited_once_with(limit=settings.latest_count, sort=command)
+        assert repo.listing.await_args.kwargs["unseen"]
+        assert repo.listing.await_args.kwargs["sort"] == command
 
 
 @pytest.mark.parametrize("command", ["pause", "resume"])
@@ -239,7 +241,12 @@ async def test_pause_commands(command, settings):
 
 
 async def test_no_vacancy(settings):
-    repo = SimpleNamespace(settings=settings, random=AsyncMock(return_value=None))
+    repo = SimpleNamespace(
+        settings=settings,
+        random=AsyncMock(return_value=None),
+        telegram_delivery=asyncio.Lock(),
+        listing=AsyncMock(return_value=([], 0)),
+    )
     sender = SimpleNamespace(send=AsyncMock(), send_text=AsyncMock())
     await Commands(repo, sender).execute("random")
     sender.send.assert_not_awaited()
@@ -248,7 +255,10 @@ async def test_no_vacancy(settings):
 
 async def test_failure_does_not_mark_view(settings):
     repo = SimpleNamespace(
-        settings=settings, random=AsyncMock(return_value=SimpleNamespace(id=1)), view=AsyncMock()
+        settings=settings,
+        random=AsyncMock(return_value=SimpleNamespace(id=1)),
+        view=AsyncMock(),
+        telegram_delivery=asyncio.Lock(),
     )
     sender = SimpleNamespace(send=AsyncMock(side_effect=DeliveryError("network")))
     with pytest.raises(DeliveryError):
@@ -357,12 +367,20 @@ async def test_sender_adds_duplicates_and_saved_state(vacancy):
 async def test_search_command_uses_keyword_listing(settings):
     vacancy = SimpleNamespace(id=1)
     repo = SimpleNamespace(
-        settings=settings, listing=AsyncMock(return_value=([vacancy], 4)), view=AsyncMock()
+        settings=settings,
+        listing=AsyncMock(return_value=([vacancy], 4)),
+        view=AsyncMock(),
+        telegram_delivery=asyncio.Lock(),
     )
     sender = SimpleNamespace(send=AsyncMock(), send_text=AsyncMock())
     await Commands(repo, sender).execute("search", "  FastAPI   Астана ")
     repo.listing.assert_awaited_once_with(
-        limit=settings.latest_count, keyword="FastAPI Астана", sort="best"
+        limit=settings.latest_count,
+        keyword="FastAPI Астана",
+        sort="best",
+        unseen=True,
+        seen_only=False,
+        below_threshold=False,
     )
     assert "найдено 4" in sender.send_text.await_args.args[0]
     sender.send.assert_awaited_once_with(vacancy)

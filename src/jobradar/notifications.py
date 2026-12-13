@@ -167,6 +167,7 @@ class NotificationService:
                     row.status, row.claimed_at = "sending", now
                     row.attempts += 1
                     notification_id, attempts = row.id, row.attempts
+                sent = False
                 try:
                     # Revalidate availability/score before sending an old queue entry.
                     refresh = getattr(self.provider, "refresh_vacancy", None)
@@ -197,27 +198,38 @@ class NotificationService:
                     await self.repo.upsert(fresh, match)
                     async with self.repo.db.sessions() as session:
                         vacancy = await session.get(Vacancy, vacancy.id)
-                    # Filters may change while a provider refresh is in flight.
-                    if not await self.repo.matches_preferences(vacancy, automatic=True):
+                    # The owner may have opened the posting during provider IO. Serialize
+                    # the last check through commit with manual sends in the singleton worker.
+                    async with self.repo.telegram_delivery:
+                        seen = await self.repo.already_seen(vacancy.id)
+                        if seen or not await self.repo.matches_preferences(vacancy, automatic=True):
+                            async with self.repo.db.sessions() as session, session.begin():
+                                row = await session.get(Notification, notification_id)
+                                row.status = "cancelled"
+                                row.last_error = "already_seen" if seen else "filters_changed"
+                                row.attempts -= 1
+                            continue
+                        if await self.repo.paused():
+                            async with self.repo.db.sessions() as session, session.begin():
+                                row = await session.get(Notification, notification_id)
+                                row.status, row.attempts = "queued", row.attempts - 1
+                            break
+                        await self.sender.send(vacancy)
+                        sent = True
                         async with self.repo.db.sessions() as session, session.begin():
                             row = await session.get(Notification, notification_id)
-                            row.status, row.last_error = "cancelled", "filters_changed"
-                            row.attempts -= 1
-                        continue
-                    if await self.repo.already_seen(vacancy.id):
-                        async with self.repo.db.sessions() as session, session.begin():
-                            row = await session.get(Notification, notification_id)
-                            row.status, row.last_error = "cancelled", "already_seen"
-                            row.attempts -= 1
-                        continue
-                    # Pause can be requested during provider IO.
-                    if await self.repo.paused():
-                        async with self.repo.db.sessions() as session, session.begin():
-                            row = await session.get(Notification, notification_id)
-                            row.status, row.attempts = "queued", row.attempts - 1
-                        break
-                    await self.sender.send(vacancy)
+                            row.status, row.sent_at, row.last_error = "sent", utcnow(), None
+                            await session.execute(
+                                insert(VacancyView)
+                                .values(
+                                    vacancy_id=vacancy.id, view_type="automatic", viewed_at=utcnow()
+                                )
+                                .on_conflict_do_nothing()
+                            )
                 except Exception as exc:
+                    if sent:
+                        # Keep the claim if persistence failed after Telegram accepted it.
+                        raise
                     if isinstance(exc, ProviderCooldown):
                         async with self.repo.db.sessions() as session, session.begin():
                             row = await session.get(Notification, notification_id)
@@ -248,20 +260,6 @@ class NotificationService:
                         )
                         break
                     continue
-                # If persistence fails after send succeeds, leave the durable sending claim.
-                # Recovery can resend after 5 min: Telegram has no exactly-once transaction.
-                async with self.repo.db.sessions() as session, session.begin():
-                    row = await session.get(Notification, notification_id)
-                    row.status, row.sent_at, row.last_error = "sent", utcnow(), None
-                    await session.execute(
-                        insert(VacancyView)
-                        .values(
-                            vacancy_id=vacancy.id,
-                            view_type="automatic",
-                            viewed_at=utcnow(),
-                        )
-                        .on_conflict_do_nothing()
-                    )
                 await self.repo.set_setting("last_successful_broadcast", utcnow().isoformat())
                 delivered += 1
             return delivered
