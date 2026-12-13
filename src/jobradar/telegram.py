@@ -39,10 +39,12 @@ from jobradar.web import LOGIN_TTL_SECONDS, issue_login_token
 log = logging.getLogger(__name__)
 COMMANDS = {
     "start": "О сервисе",
-    "random": "Случайная вакансия",
-    "latest": "Свежие вакансии",
-    "best": "Лучшие совпадения",
-    "search": "Поиск: /search fastapi",
+    "random": "Случайная из непросмотренных",
+    "latest": "Свежие непросмотренные вакансии",
+    "best": "Лучшие из непросмотренных",
+    "search": "Поиск среди новых: /search fastapi",
+    "similar": "Новые ниже порога, только для просмотра",
+    "history": "Снова показать просмотренные вакансии",
     "filters": "Направления и фильтры вакансий",
     "saved": "Избранное",
     "web": "Веб-версия: ссылка для входа",
@@ -264,27 +266,9 @@ class Commands:
                 render_sources(status, ZoneInfo(self.repo.settings.timezone))
             )
             return
-        if command == "search":
-            keyword = " ".join(argument.split())[:60]
-            if len(keyword) < 2:
-                await self.sender.send_text(
-                    "Формат: /search слово — например, /search fastapi или /search Астана"
-                )
-                return
-            rows, total = await self.repo.listing(
-                limit=self.repo.settings.latest_count, keyword=keyword, sort="best"
-            )
-            if not rows:
-                await self.sender.send_text(
-                    f"По запросу «{escape(keyword)}» подходящих актуальных вакансий нет."
-                )
-                return
-            await self.sender.send_text(
-                f"🔎 «{escape(keyword)}»: найдено {total}, показываю {len(rows)} лучших."
-            )
-            for vacancy in rows:
-                await self.sender.send(vacancy)
-                await self.repo.view(vacancy.id, "manual")
+        if command in ("search", "random", "latest", "best", "history", "similar"):
+            async with self.repo.telegram_delivery:
+                await self._browse(command, argument)
             return
         if command == "web":
             settings = self.repo.settings
@@ -305,22 +289,6 @@ class Commands:
             for vacancy in rows:
                 await self.sender.send(vacancy)
             return
-        if command in ("random", "latest", "best"):
-            if command == "random":
-                vacancy = await self.repo.random()
-                rows = [vacancy] if vacancy else []
-            else:
-                rows, _ = await self.repo.listing(
-                    limit=self.repo.settings.latest_count, sort=command
-                )
-            if not rows:
-                await self.sender.send_text(
-                    "Подходящих актуальных вакансий пока нет. Поиск продолжается."
-                )
-            for vacancy in rows:
-                await self.sender.send(vacancy)
-                await self.repo.view(vacancy.id, "manual")
-            return
         if command in ("pause", "resume"):
             await self.repo.set_setting("notifications_paused", command == "pause")
             text = (
@@ -335,9 +303,10 @@ class Commands:
             await self.sender.send_text(text)
         elif command == "stats":
             stats = await self.repo.stats()
+            _, remaining = await self.repo.listing(limit=0, unseen=True)
             last_collection = escape(stats["last_successful_collection"] or "ещё не было")
             await self.sender.send_text(
-                f"📊 Собрано: {stats['total_collected']}\nПодходящих: {stats['relevant']}\n"
+                f"📊 Собрано: {stats['total_collected']}\nНовых по вашим фильтрам: {remaining}\n"
                 f"Автоуведомлений доставлено: {stats['notifications_delivered']}\n"
                 f"Последний успешный сбор: {last_collection}\n"
                 f"Уведомления: {'пауза' if stats['notifications_paused'] else 'включены'}"
@@ -367,6 +336,76 @@ class Commands:
             await self.sender.send_text(
                 "\n".join(f"/{k} — {v}" for k, v in COMMANDS.items()), menu()
             )
+
+    async def _browse(self, command: str, argument: str) -> None:
+        keyword = " ".join(argument.split())[:60] if command == "search" else None
+        if keyword is not None and len(keyword) < 2:
+            await self.sender.send_text("Формат: /search слово — например, /search fastapi")
+            return
+        history = command == "history"
+        if command == "random":
+            vacancy = await self.repo.random()
+            rows = [vacancy] if vacancy else []
+        else:
+            rows, total = await self.repo.listing(
+                limit=self.repo.settings.latest_count,
+                sort="latest" if command in ("latest", "history") else "best",
+                keyword=keyword,
+                unseen=not history,
+                seen_only=history,
+                below_threshold=command == "similar",
+            )
+            if keyword and rows:
+                await self.sender.send_text(
+                    f"🔎 «{escape(keyword)}»: найдено {total} новых, показываю {len(rows)} лучших."
+                )
+        if not rows:
+            if history:
+                await self.sender.send_text(
+                    "По этим фильтрам нет актуальных просмотренных вакансий."
+                )
+                return
+            if command == "similar":
+                await self.sender.send_text(
+                    "Новых вариантов ниже порога пока нет. Настройки не изменены."
+                )
+                return
+            if keyword:
+                await self.sender.send_text(
+                    f"По запросу «{escape(keyword)}» новых вакансий пока нет. "
+                    "Просмотренные — /history."
+                )
+                return
+            buttons = []
+            _, alternatives = await self.repo.listing(limit=0, unseen=True, below_threshold=True)
+            if alternatives:
+                buttons.append(
+                    [
+                        InlineKeyboardButton(
+                            text=f"Ниже порога ({alternatives})", callback_data="similar"
+                        )
+                    ]
+                )
+            buttons.append(
+                [
+                    InlineKeyboardButton(text="Просмотренные", callback_data="history"),
+                    InlineKeyboardButton(text="Фильтры", callback_data="filters"),
+                ]
+            )
+            await self.sender.send_text(
+                "Новых вакансий по этим фильтрам пока нет. Поиск продолжается.\n"
+                "Повторный просмотр — /history. Настройки рассылки не изменятся.",
+                InlineKeyboardMarkup(inline_keyboard=buttons),
+            )
+            return
+        if command == "similar":
+            await self.sender.send_text(
+                "Новые вакансии ниже порога. Фильтры и рассылка не изменены."
+            )
+        for vacancy in rows:
+            await self.sender.send(vacancy)
+            if not history:
+                await self.repo.view(vacancy.id, "manual")
 
     async def filter_menu(self, action: str = "") -> tuple[str, InlineKeyboardMarkup, str]:
         # A callback toggles one field after reading the saved profile. Serialize these
@@ -461,7 +500,7 @@ class Commands:
                     for n in (55, 70, 85)
                 ],
                 [InlineKeyboardButton(text="Сбросить фильтры", callback_data="filter:reset")],
-                [InlineKeyboardButton(text="⭐ Показать вакансии", callback_data="best")],
+                [InlineKeyboardButton(text="⭐ Показать новые вакансии", callback_data="best")],
             ]
         )
         return text, InlineKeyboardMarkup(inline_keyboard=rows), notice

@@ -114,6 +114,10 @@ def test_source_rank_and_labels():
             "Python Backend Intern",
         ),
         (["Position — Data Engineer (junior)", "Almaty"], "Data Engineer (junior)"),
+        (
+            ["Должность: Младший IT-специалист", "Наставничество от разработчика Python"],
+            "Младший IT-специалист",
+        ),
     ],
 )
 def test_telegram_title_prefers_labelled_role(lines, expected):
