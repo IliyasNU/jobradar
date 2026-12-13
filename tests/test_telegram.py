@@ -465,6 +465,7 @@ def test_sources_diagnostics_render(settings):
                 "last_success_at": "2026-12-11T06:00:00+00:00",
                 "fetched": 205,
                 "collected": 7,
+                "rejected": {"Требуется старший специалист": 4},
                 "new_matching": 2,
                 "next_attempt_at": "2026-12-11T09:00:00+00:00",
             },
@@ -480,4 +481,5 @@ def test_sources_diagnostics_render(settings):
     text = render_sources(status, ZoneInfo("Asia/Almaty"))
     assert "✅ Greenhouse · Wolt: 11.12 11:00 · 11.12 11:00 · 205/7/2 · след. 11.12 14:00" in text
     assert "❌ HeadHunter" in text and "HTTP 403 &lt;b&gt;" in text
+    assert "Требуется старший специалист — 4" in text
     assert "24/800" in text and len(text) <= 4000

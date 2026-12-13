@@ -6,6 +6,7 @@
   const CATEGORIES = ["backend", "ml_ai", "data_science", "data_analyst", "data_engineering"];
   const defaultPreferences = () => ({ categories: [...CATEGORIES], place: null, no_experience: false, minimum_score: 70 });
   const KIND_LABELS = {
+    youngjunior: "Young&Junior",
     greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters",
     wordpress: "Карьерный сайт", hh: "HeadHunter", himalayas: "Himalayas", jobicy: "Jobicy",
     rss: "RSS", telegram: "Telegram", linkedin_search: "LinkedIn (поисковый индекс)",

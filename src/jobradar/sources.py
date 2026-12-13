@@ -142,7 +142,19 @@ class RssFeed(BaseModel):
         return f"rss:{self.name}"
 
 
-JobFeed = Annotated[HimalayasFeed | JobicyFeed | RssFeed, Field(discriminator="kind")]
+class YoungJuniorFeed(BaseModel):
+    kind: Literal["youngjunior"]
+    interval_hours: int = Field(default=12, ge=12, le=168)
+    enabled: bool = True
+
+    @property
+    def source(self) -> str:
+        return "youngjunior"
+
+
+JobFeed = Annotated[
+    HimalayasFeed | JobicyFeed | RssFeed | YoungJuniorFeed, Field(discriminator="kind")
+]
 
 
 class SourcesConfig(BaseModel):

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from html import escape
@@ -551,6 +552,14 @@ def render_sources(status: dict, tz: ZoneInfo) -> str:
         "<b>Диагностика</b> (попытка · успех · получено/свежих/новых подходящих · след.):",
     ]
     health = status.get("health") or {}
+    rejected = Counter()
+    for entry in health.values():
+        rejected.update(entry.get("rejected", {}))
+    if rejected:
+        lines.insert(-1, "<b>Частые причины отсева за последний опрос каждого источника</b>")
+        for reason, count in rejected.most_common(3):
+            lines.insert(-1, f"• {escape(reason)} — {count}")
+        lines.insert(-1, "")
     companies = {f"{c['kind']}:{c['board']}": c["company"] for c in status.get("companies", [])}
     for source, entry in sorted(health.items(), key=lambda item: item[0]):
         icon = STATUS_ICONS.get(entry.get("status"), "•")

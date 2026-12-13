@@ -16,10 +16,10 @@
 | Telegram: новые посты | Bot API `channel_post` и изменения постов | Добавить бота в каждый разрешённый канал |
 | Telegram: история каналов | Официальный Telegram API через Telethon, существующая пользовательская сессия | Собственные `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_SESSION` |
 | Карьерные страницы компаний | Официальные публичные Greenhouse, Lever, Ashby, SmartRecruiters APIs и WordPress REST карьерных сайтов | Список `kind`, `board`, `company` в `config/sources.json` |
-| Площадки | Himalayas API (`country=KZ`), Jobicy API (worldwide), RSS/Atom (Хабр Карьера) | Блок `job_feeds` в `config/sources.json`; ключи не нужны |
+| Площадки | Young&Junior (Астана, Алматы), Himalayas API (`country=KZ`), Jobicy API (worldwide), RSS/Atom (Хабр Карьера) | Блок `job_feeds` в `config/sources.json`; ключи не нужны |
 | LinkedIn | Поиск публичных ссылок через Brave Web Search API | `BRAVE_SEARCH_API_KEY` и `linkedin_search_enabled=true`; счётчик расхода в `/sources` |
 
-**Реализованный адаптер не означает, что источник уже подключён.** Подключены 13 Telegram-каналов и 8 карьерных API: Canonical, Binance, Xometry Europe, Wolt, Xsolla, Bosch, Delivery Hero, inDrive. Также подключены Himalayas, Jobicy и RSS Хабр Карьеры. Фактический список, причины отказа от других площадок, результаты сбора и ограничения Astana Hub/LinkedIn/HH: [docs/SOURCES.md](docs/SOURCES.md). Telegram-токен бота не даёт доступ к истории чужих каналов, HeadHunter или LinkedIn. Необходимые разрешения и credentials настраиваются отдельно.
+В конфигурации по умолчанию 17 Telegram-каналов, 11 карьерных страниц и 4 площадки с вакансиями. [Список источников и ограничения](docs/SOURCES.md) включает расписание, условия доступа и бюджет. Команда `/sources` показывает состояние последнего сбора. Чтение истории каналов требует отдельной авторизации Telegram.
 
 ### Telegram-каналы
 
@@ -38,6 +38,10 @@
 - `jobkz_1`
 - `jobforjunior`
 - `forpython`
+- `kzdatajobs`
+- `kbtucareer`
+- `careercentervacancies`
+- `it_interns`
 
 Это allowlist, а не подтверждение успешного чтения. Bot API получает новые/отредактированные посты только там, где боту предоставлен доступ. Для планового чтения истории публичных каналов используется отдельная пользовательская сессия. Провайдер не вступает в каналы, не запрашивает код входа при фоновом запуске и не отправляет сообщения от вашего аккаунта. За один сбор проверяется не более 100 последних постов каждого канала, в пределах настроенного возраста.
 
@@ -63,7 +67,7 @@
 
 ### Площадки
 
-Блок `job_feeds` описывает общие площадки: `himalayas` (поиски `q`, `seniority`, `employment_type` по вакансиям, открытым жителям Казахстана), `jobicy` (`geo`, `industries`) и `rss` (`generic` RSS/Atom или `habr_career`). Карточка указывает площадку со ссылкой, как требуют их условия. Дата обновления у Himalayas и `<updated>` у Atom не используются как дата публикации.
+В блоке `job_feeds` доступны `youngjunior`, `himalayas` (поиски `q`, `seniority`, `employment_type` по вакансиям, открытым жителям Казахстана), `jobicy` (`geo`, `industries`) и `rss` (`generic` RSS/Atom или `habr_career`). Карточка указывает площадку со ссылкой, как требуют их условия. Дата обновления у Himalayas и `<updated>` у Atom не используются как дата публикации.
 
 ### LinkedIn
 

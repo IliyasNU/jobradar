@@ -9,7 +9,7 @@ from jobradar.experience import (
     requires_work_experience,
 )
 from jobradar.quality import names_foreign_place, non_vacancy_reason, worldwide_remote
-from jobradar.roles import is_ai_data_role, is_data_analyst_role
+from jobradar.roles import is_ai_data_role, is_data_analyst_role, is_data_engineering_role
 from jobradar.schemas import NormalizedVacancy
 from jobradar.search import SearchConfig
 
@@ -36,6 +36,17 @@ AI_SKILLS = {
     "NLP": r"\bnlp\b|\bnatural language processing\b",
     "Computer Vision": r"\bcomputer vision\b|компьютерн\w* зрени",
     "LLM": r"\bllms?\b|\blarge language models?\b|\brag\b",
+    "Git": SKILLS["Git"],
+    "Docker": SKILLS["Docker"],
+}
+DATA_ENGINEERING_SKILLS = {
+    "Python": SKILLS["Python"],
+    "SQL": AI_SKILLS["SQL"],
+    "ETL": r"\b(?:etl|elt)\b",
+    "Airflow": r"\bairflow\b",
+    "Spark": r"\b(?:py)?spark\b",
+    "dbt": r"\bdbt\b",
+    "Kafka": r"\bkafka\b",
     "Git": SKILLS["Git"],
     "Docker": SKILLS["Docker"],
 }
@@ -109,9 +120,11 @@ def location_score(v: NormalizedVacancy) -> tuple[float, str] | None:
     if has(restricted, text):
         return None
     kz = v.country == "Kazakhstan" or has(r"казахстан|kazakhstan", location)
-    remote = has(REMOTE, f"{v.employment_format or ''} {v.title} {description}")
+    global_remote = bool(re.fullmatch(r"remote[ ,/-]+global|global[ ,/-]+remote", location.strip()))
+    remote = global_remote or has(REMOTE, f"{v.employment_format or ''} {v.title} {description}")
     explicit_kz = (
-        has(r"worldwide|anywhere|любой стран|по всему миру", location)
+        global_remote
+        or has(r"worldwide|anywhere|любой стран|по всему миру", location)
         or worldwide_remote(description)
         or has(
             r"(?:remote|удал[её]н)[^.;]{0,60}(?:kazakhstan|казахстан)|"
@@ -184,10 +197,11 @@ class Matcher:
             return reject("Не подтверждена доступность для Казахстана")
         python = has(SKILLS["Python"], text)
         backend = has(BACKEND, title)
-        intern = has(r"\bintern|стаж[её]р|стажиров", title)
+        intern = has(r"\bintern(?:ship)?\b|стаж[её]р|стажиров", title)
         junior = has(JUNIOR, title)
         entry_level = has(r"нет опыта|no experience|entry|intern|стаж|junior|graduate", experience)
-        ai_data = is_ai_data_role(title)
+        data_engineering = is_data_engineering_role(title)
+        ai_data = is_ai_data_role(title) or data_engineering
         analyst = is_data_analyst_role(title)
         no_work = accepts_no_work_experience(title, experience, description)
         analyst_entry = analyst and no_work
@@ -234,6 +248,8 @@ class Matcher:
         if ai_entry or analyst_entry or analyst_junior:
             role = 0.9
         skill_patterns = ANALYST_SKILLS if analyst else AI_SKILLS if ai_entry else SKILLS
+        if data_engineering and ai_entry:
+            skill_patterns = DATA_ENGINEERING_SKILLS
         found = tuple(name for name, pattern in skill_patterns.items() if has(pattern, text))
         # Skills in title / explicit key_skills have stronger evidence than incidental prose.
         strong = f"{title} {' '.join(v.skills)}"
@@ -271,6 +287,8 @@ class Matcher:
             if analyst_entry
             else "Data Analyst: junior, обязательность опыта работы не указана"
             if analyst_junior
+            else "Data Engineering: стажировка или начальная роль"
+            if data_engineering and ai_entry
             else "ML/AI/Data Science: стажировка или начальная роль"
             if ai_entry
             else "Инженерная роль"

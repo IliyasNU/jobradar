@@ -114,6 +114,8 @@ def test_source_rank_and_labels():
             "Python Backend Intern",
         ),
         (["Position — Data Engineer (junior)", "Almaty"], "Data Engineer (junior)"),
+        (["Стажёр", "Должность: Аналитик данных", "Алматы"], "Стажёр Аналитик данных"),
+        (["Internship", "Data Engineer", "Астана"], "Internship Data Engineer"),
         (
             ["Должность: Младший IT-специалист", "Наставничество от разработчика Python"],
             "Младший IT-специалист",
@@ -131,6 +133,7 @@ def test_telegram_title_prefers_labelled_role(lines, expected):
         ("Almaty, Kazakhstan", "Kazakhstan", "", None, "Алматы"),
         ("Shymkent", "Kazakhstan", "", None, "Казахстан"),
         ("Remote", None, "Remote from Kazakhstan is welcome", "Remote", "удалённая"),
+        ("Remote, Global", None, "", None, "удалённая"),
     ],
 )
 def test_geography_priority_order(
