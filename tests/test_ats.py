@@ -336,6 +336,24 @@ async def test_smartrecruiters_country_filter_detail_and_real_publication(settin
     assert source.truncated is False
 
 
+async def test_old_summaries_keep_snapshot_without_exhausting_detail_limit(settings):
+    def handle(request):
+        if request.url.path.endswith("/postings"):
+            old = (datetime.now(UTC) - timedelta(days=40)).isoformat()
+            rows = [
+                {"id": str(i), "name": "Older vacancy", "releasedDate": old} for i in range(1, 62)
+            ]
+            return httpx.Response(200, json={"totalFound": 62, "content": rows + [{"id": "62"}]})
+        assert request.url.path.endswith("/62")
+        return httpx.Response(200, json=smartrecruiters("62"))
+
+    source = provider(settings, "smartrecruiters", handle, country="kz")
+    async with source.client:
+        rows = [row async for row in source.collect()]
+    assert len(rows) == 62 and rows[-1].external_id == "62"
+    assert not source.truncated
+
+
 async def test_smartrecruiters_rejects_foreign_posting_host(settings):
     def handle(request):
         if request.url.path.endswith("/postings"):

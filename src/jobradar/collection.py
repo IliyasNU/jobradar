@@ -45,6 +45,11 @@ class Collector:
                                 not saved.duplicate and match.score >= notify_at
                             )
                     else:
+                        # Only the matcher's fixed reason strings, never post content.
+                        reason = (
+                            match.reason if not match.eligible else "Балл ниже порога сохранения"
+                        )
+                        outcome[vacancy.source][f"rejected:{reason}"] += 1
                         await self.repo.deactivate(vacancy.source, vacancy.external_id)
                 await self.repo.expire()
                 await self.repo.compact()

@@ -13,9 +13,32 @@
     "kz_bi_jobs",
     "jobkz_1",
     "jobforjunior",
-    "forpython"
+    "forpython",
+    "kzdatajobs",
+    "kbtucareer",
+    "careercentervacancies",
+    "it_interns"
   ],
   "company_boards": [
+    {
+      "kind": "ashby",
+      "board": "higgsfieldai",
+      "company": "Higgsfield",
+      "interval_hours": 12
+    },
+    {
+      "kind": "ashby",
+      "board": "supabase",
+      "company": "Supabase",
+      "interval_hours": 12
+    },
+    {
+      "kind": "smartrecruiters",
+      "board": "NazarbayevUniversity1",
+      "company": "Nazarbayev University",
+      "country": "kz",
+      "interval_hours": 12
+    },
     {
       "kind": "greenhouse",
       "board": "canonical",
@@ -62,6 +85,10 @@
     }
   ],
   "job_feeds": [
+    {
+      "kind": "youngjunior",
+      "interval_hours": 12
+    },
     {
       "kind": "himalayas",
       "country": "KZ",
@@ -132,7 +159,8 @@
         "https://career.habr.com/vacancies/rss?q=machine%20learning&qid=1&type=all",
         "https://career.habr.com/vacancies/rss?q=data%20science&qid=3&type=all",
         "https://career.habr.com/vacancies/rss?q=data%20analyst&qid=1&type=all",
-        "https://career.habr.com/vacancies/rss?q=data%20analyst&qid=3&type=all"
+        "https://career.habr.com/vacancies/rss?q=data%20analyst&qid=3&type=all",
+        "https://career.habr.com/vacancies/rss?q=data%20engineer&qid=1&type=all"
       ]
     }
   ],

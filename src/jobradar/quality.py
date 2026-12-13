@@ -20,6 +20,7 @@ SOURCE_LABELS = {
     "hh": "HeadHunter",
     "himalayas": "Himalayas",
     "jobicy": "Jobicy",
+    "youngjunior": "Young&Junior",
     "rss": "RSS",
     "telegram": "Telegram",
     "linkedin_search": "LinkedIn (поисковый индекс)",
@@ -34,7 +35,7 @@ def source_rank(source: str) -> int:
     kind = source_kind(source)
     if kind in STRUCTURED_KINDS:
         return 0
-    if kind in ("himalayas", "jobicy", "rss"):
+    if kind in ("himalayas", "jobicy", "rss", "youngjunior"):
         return 1
     if kind == "telegram":
         return 2
@@ -56,6 +57,7 @@ def source_label(source: str, company: str | None = None) -> str:
 
 # Aggregators whose terms ask for visible attribution with a link back.
 SOURCE_HOMES = {
+    "youngjunior": "https://youngjunior.ru",
     "himalayas": "https://himalayas.app",
     "jobicy": "https://jobicy.com",
     "rss:habr_career": "https://career.habr.com",
@@ -157,6 +159,8 @@ def non_vacancy_reason(title: str, description: str | None, source: str = "") ->
     if _has(RESUME, title) or (unstructured and (_has(RESUME, head) or _has(RESUME, hashtags))):
         return "Резюме или поиск работы, не вакансия"
     intro = text.splitlines()[0] if text else ""
+    if source == "telegram" and _has(r"подборка (?:вакансий|стажировок)", intro):
+        return "Подборка разных позиций без общей локации"
     if _has(NEWS_TITLE, title) or (
         unstructured and (_has(NEWS, hashtags) or _has(NEWS_TITLE, intro))
     ):
@@ -176,6 +180,12 @@ def non_vacancy_reason(title: str, description: str | None, source: str = "") ->
 ASTANA = r"\bastana\b|астан[аеуы]|нур.?султан"
 ALMATY = r"\balmaty\b|алмат[аыи]"
 KAZAKHSTAN = r"\bkazakhstan\b|казахстан"
+REGIONAL_CITY = re.compile(
+    r"\b(?:шымкент|shymkent|караганда|karaganda|atyrau|атырау|актобе|aktobe|актау|aktau|"
+    r"павлодар|pavlodar|костанай|kostanay|усть-каменогорск|oskemen|семей|semey|"
+    r"уральск|uralsk|кызылорда|kyzylorda|тараз|taraz)\b",
+    re.I,
+)
 OTHER_PLACES = (
     r"москв|moscow|санкт|петербург|petersburg|росси|russia|\bрф\b|ташкент|tashkent|узбекистан|"
     r"uzbekistan|бишкек|bishkek|кыргызстан|kyrgyzstan|минск|minsk|беларус|belarus|тбилиси|"
@@ -244,6 +254,8 @@ def detect_location(text: str) -> tuple[str | None, str | None]:
         if _has(OTHER_PLACES, line):
             # An explicit non-Kazakhstan location must not be overridden by a passing mention.
             return line, None
+        if city := REGIONAL_CITY.search(line):
+            return city[0].title(), "Kazakhstan"
     if _has(ASTANA, cleaned):
         return "Astana", "Kazakhstan"
     if _has(ALMATY, cleaned):

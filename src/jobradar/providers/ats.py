@@ -373,6 +373,21 @@ class ATSProvider:
             for item in result["content"]:
                 if not isinstance(item, dict):
                     raise ProviderError("Company API invalid posting object")
+                # Old summaries still count towards the full snapshot, but the registry
+                # discards them by date. Save the detail budget for fresh postings.
+                if item.get("name") and item.get("releasedDate"):
+                    try:
+                        published = datetime.fromisoformat(item["releasedDate"])
+                    except (ValueError, TypeError):
+                        published = None
+                    if (
+                        published
+                        and published.tzinfo
+                        and published
+                        < datetime.now(UTC) - timedelta(days=self.settings.vacancy_max_age_days)
+                    ):
+                        yield item
+                        continue
                 if details >= 60:
                     self.truncated = True
                     log.warning("company_board_details_truncated source=%s", self.source)

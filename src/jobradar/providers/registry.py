@@ -74,6 +74,7 @@ class ProviderRegistry:
         from jobradar.providers.feeds import HimalayasProvider, JobicyProvider, RssProvider
         from jobradar.providers.linkedin_search import LinkedInSearchProvider
         from jobradar.providers.telegram_channels import TelegramChannelProvider
+        from jobradar.providers.youngjunior import YoungJuniorProvider
 
         config = load_sources(self.settings.sources_config)
         result: dict[str, VacancyProvider] = {}
@@ -109,7 +110,12 @@ class ProviderRegistry:
                 ),
             )
             intervals[source] = timedelta(hours=company.interval_hours)
-        kinds = {"himalayas": HimalayasProvider, "jobicy": JobicyProvider, "rss": RssProvider}
+        kinds = {
+            "himalayas": HimalayasProvider,
+            "jobicy": JobicyProvider,
+            "rss": RssProvider,
+            "youngjunior": YoungJuniorProvider,
+        }
         for feed in config.job_feeds:
             if not feed.enabled:
                 continue
@@ -170,6 +176,11 @@ class ProviderRegistry:
                 new=counts.get("new", 0),
                 new_matching=counts.get("new_matching", 0),
                 duplicates=counts.get("duplicates", 0),
+                rejected={
+                    key.removeprefix("rejected:"): value
+                    for key, value in counts.items()
+                    if key.startswith("rejected:")
+                },
             )
             if counts.get("new_matching"):
                 entry["last_new_matching_at"] = now

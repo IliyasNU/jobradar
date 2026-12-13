@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from jobradar.roles import is_ai_data_role, is_data_analyst_role
+from jobradar.roles import is_ai_data_role, is_data_analyst_role, is_data_engineering_role
 
 Category = Literal["backend", "ml_ai", "data_science", "data_analyst", "data_engineering"]
 FilterPlace = Literal["astana", "almaty", "kz", "remote"]
@@ -44,7 +44,7 @@ def vacancy_category(title: str) -> Category:
         re.I,
     ):
         return "data_science"
-    if re.search(r"\b(?:data|analytics) engineer\b|инженер (?:по )?данны", title, re.I):
+    if is_data_engineering_role(title):
         return "data_engineering"
     if is_ai_data_role(title):
         return "ml_ai"

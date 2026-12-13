@@ -361,6 +361,23 @@ async def test_later_undated_board_listing_keeps_known_publication(rig, vacancy)
 
 
 @pytest.mark.integration
+async def test_diagnostics_count_rejections_without_post_contents(rig, vacancy, tmp_path):
+    value = registry(rig.settings, tmp_path, boards("one"), repo=rig.repo)
+    rejected = vacancy.model_copy(
+        update={
+            "source": "greenhouse:one",
+            "title": "Senior Python Developer",
+            "published_at": None,
+        }
+    )
+    value.providers = {"greenhouse:one": FakeProvider([rejected])}
+    await Collector(rig.repo, value, rig.matcher).run()
+    assert (await value.health())["greenhouse:one"]["rejected"] == {
+        "Требуется старший специалист": 1
+    }
+
+
+@pytest.mark.integration
 async def test_collector_records_partial_success_and_retains_available_source(
     rig, vacancy, tmp_path
 ):
@@ -627,6 +644,18 @@ def test_repository_config_is_valid_and_has_no_secrets():
 
     path = Path(__file__).parents[1] / "config/sources.json"
     config = load_sources(path)
-    assert {feed.source for feed in config.job_feeds} >= {"himalayas", "jobicy", "rss:habr_career"}
+    assert {feed.source for feed in config.job_feeds} >= {
+        "himalayas",
+        "jobicy",
+        "rss:habr_career",
+        "youngjunior",
+    }
+    assert {"kzdatajobs", "kbtucareer", "careercentervacancies", "it_interns"} <= set(
+        config.telegram_channels
+    )
+    assert {"ashby:higgsfieldai", "ashby:supabase", "smartrecruiters:NazarbayevUniversity1"} <= {
+        board.source for board in config.company_boards
+    }
+    assert len(config.linkedin_queries) == 12
     text = path.read_text(encoding="utf-8").lower()
     assert "token" not in text and "api_key" not in text and "password" not in text

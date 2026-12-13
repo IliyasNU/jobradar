@@ -1,16 +1,20 @@
 # Источники JobRadar
 
+## Расширение поиска по Казахстану от 13 декабря 2026
+
+Новые источники работают без ключей и не используют Brave. В фильтр Data Analyst входят также стажировки Data Analytics и позиции BI Analyst для начинающих. Data Engineering теперь учитывает SQL, ETL, Airflow, Spark, dbt и Kafka даже без упоминания Python. В Telegram отдельно стоящая строка уровня перед должностью сохраняется. Название города в поле локации учитывается и для регионов Казахстана.
+
 ## Профиль стажировок ML/AI/Data Science
 
 Профиль расширен на Data Science Intern, Junior Data Scientist, Machine Learning Intern, AI Research Intern, NLP/Computer Vision Intern и аналогичные русские названия. Для нового направления нужен явный junior/intern/trainee/graduate/entry-level в роли или структурированном уровне опыта. Backend в названии и FastAPI в стеке не обязательны. Для оценки используются Python, SQL, pandas, NumPy, scikit-learn, PyTorch, TensorFlow/Keras, статистика, ML, NLP, Computer Vision, LLM/RAG, Git и Docker. Пояснение карточки показывает направление и реально найденные навыки.
 
 Telegram использует те же определения ML/DS-ролей при выборе заголовка. Резюме, реклама, senior/lead, явный опыт от 3 лет, роли разметчиков/AI trainer и вакансии без подтверждённой географии продолжают отсеиваться. Карточка Data Science Intern без описания и навыков может сохраняться, но не достигает порога автоотправки 70 при стандартных весах. Географический приоритет и пороги 55/70 сохранены.
 
-Поиск Himalayas расширен с 7 до 10 запросов: добавлены data scientist / Entry-level, data science / Intern, artificial intelligence / Entry-level. В RSS Хабр Карьеры добавлены junior Data Scientist, junior Machine Learning и стажировки Data Science. В конфигурацию HH и значения по умолчанию добавлены 9 запросов; доступность HH по-прежнему зависит от официального доступа.
+Himalayas охватывает 10 запросов начального уровня и стажировок. В RSS Хабр Карьеры включены Астана, Алматы, Python и направления работы с данными. В конфигурацию HH и значения по умолчанию добавлены 9 запросов; доступность HH по-прежнему зависит от официального доступа.
 
-Для LinkedIn сохранено 12 запросов на ежедневный сбор: 6 общих инженерных и 6 AI/ML/DS. Расход не увеличен: один сбор в 24 часа, одна страница, общий предел Brave 800 за скользящие 31 день, включая повторы и refresh. Расписание и счётчик не сбрасываются при обновлении запросов.
+Для LinkedIn сохранено 12 запросов на ежедневный сбор: по направлениям Python, Backend, AI, ML, Data Science и Data Analyst. Расход не увеличен: один сбор в 24 часа, одна страница, общий предел Brave 800 за скользящие 31 день, включая повторы и refresh. Расписание и счётчик не сбрасываются при обновлении запросов.
 
-Конфигурация: `config/sources.json`. Все источники бесплатные, без ключей и платных тарифов (кроме уже подключённого Brave для LinkedIn, расход которого ограничен общим счётчиком). Каждый новый адрес проверен реальным запросом **11 декабря 2026**. Сбор и диагностика: команда `/sources` в боте и `GET /api/v1/sources`.
+Конфигурация: `config/sources.json`. Все источники бесплатные, без ключей и платных тарифов (кроме уже подключённого Brave для LinkedIn, расход которого ограничен общим счётчиком). Команда `/sources` показывает состояние источников и три основные причины отсева по последнему опросу каждого источника. Подробные счётчики доступны через `GET /api/v1/sources` в `health.<источник>.rejected`.
 
 Сводка проверки 11.12.2026 (живые запросы из изолированной среды разработки → PostgreSQL 17 → фильтры JobRadar): **11 HTTP-источников, все ✅**, за один проход получено 1053 записи, 306 из них моложе 7 дней. После фильтров опыта, роли и географии сохранено 4 записи (оценка ≥ 55: 3 из Himalayas, 1 из Jobicy), 1 дошла до порога уведомлений 70 (Canonical «Junior Ubuntu Software Engineer», worldwide remote). Telegram и LinkedIn в этой проверке не участвовали: их credentials есть только на VPS. Результаты на VPS: [VPS_STATUS.md](VPS_STATUS.md).
 
@@ -31,7 +35,7 @@ Telegram использует те же определения ML/DS-ролей 
 
 ## Подключённые источники
 
-### Telegram — 13 каналов
+### Telegram — 17 каналов
 
 | Канал | Назначение |
 | --- | --- |
@@ -48,6 +52,10 @@ Telegram использует те же определения ML/DS-ролей 
 | [jobkz_1](https://t.me/jobkz_1) | Работа в Казахстане и удалённо |
 | [jobforjunior](https://t.me/jobforjunior) | Junior и стажировки |
 | [forpython](https://t.me/forpython) | Python |
+| [KZDataJobs](https://t.me/s/KZDataJobs) | Data, аналитика, ML в Казахстане |
+| [KBTU Career](https://t.me/s/kbtucareer) | Карьерный центр КБТУ |
+| [Career Center Vacancies](https://t.me/s/careercentervacancies) | Вакансии и стажировки в Казахстане |
+| [IT Interns](https://t.me/s/it_interns) | Отдельные объявления с подтверждённой географией |
 
 Чтение — через уже авторизованную сессию на VPS, не более 100 последних постов на канал. Каналы меняются командами `/addchannel`, `/removechannel`; после первого изменения действует список из БД.
 
@@ -56,6 +64,9 @@ Telegram использует те же определения ML/DS-ролей 
 | Компания | API | Почему | Опрос |
 | --- | --- | --- | --- |
 | Canonical | Greenhouse `canonical` | Junior/graduate, worldwide remote | 3 ч |
+| [Higgsfield](https://jobs.ashbyhq.com/higgsfieldai) | Ashby `higgsfieldai` | Алматы, backend и AI | 12 ч |
+| [Supabase](https://jobs.ashbyhq.com/supabase) | Ashby `supabase` | Глобальные удалённые позиции | 12 ч |
+| [Nazarbayev University](https://jobs.smartrecruiters.com/NazarbayevUniversity1) | SmartRecruiters `NazarbayevUniversity1`, `country=kz` | Астана | 12 ч |
 | Binance | Greenhouse `binance` | Стажировки, remote | 3 ч |
 | Xometry Europe | Greenhouse `xometryeurope` | — | 3 ч |
 | **Wolt** | Greenhouse `wolt` | **Офисы в Алматы и Астане** (7 из 206 вакансий 11.12) | 3 ч |
@@ -70,9 +81,10 @@ Telegram использует те же определения ML/DS-ролей 
 
 | Площадка | Доступ | Что берём | Ограничения |
 | --- | --- | --- | --- |
-| **[Himalayas](https://himalayas.app)** | Публичный JSON API без ключа | `country=KZ` — только вакансии, открытые жителям Казахстана; 7 поисков Entry-level/Intern | Раз в 6 ч, ≥ 2 с между запросами. По условиям Himalayas ссылка «Открыть» ведёт на `applicationLink`, а в карточке указан источник со ссылкой. `pubDate` у Himalayas — время обновления, поэтому дата публикации остаётся неизвестной |
+| **Young&Junior** | Общедоступные страницы [Астаны](https://youngjunior.ru/location/astana) и [Алматы](https://youngjunior.ru/location/almaty) | Разметка JobPosting с датой, совпадающим городом и ID | `kind=youngjunior`, раз в 12 ч. До шести карточек на город за сбор с паузой 2 с, отдельная проверка перед выдачей. Закрытые разделы и API не используются |
+| **[Himalayas](https://himalayas.app)** | Публичный JSON API без ключа | `country=KZ` — только вакансии, открытые жителям Казахстана; 10 поисков Entry-level/Intern | Раз в 6 ч, ≥ 2 с между запросами. По условиям Himalayas ссылка «Открыть» ведёт на `applicationLink`, а в карточке указан источник со ссылкой. `pubDate` у Himalayas — время обновления, поэтому дата публикации остаётся неизвестной |
 | **[Jobicy](https://jobicy.com)** | Публичный JSON API | `geo=anywhere`, отрасли engineering и data-science | Раз в 6 ч (условия: не чаще раза в час). `pubDate` — настоящая дата публикации. Источник указан со ссылкой |
-| **[Хабр Карьера](https://career.habr.com)** | Официальный RSS `/vacancies/rss` | Астана (`city_id=682`), Алматы (`680`), Python Intern и Junior | Раз в 3 ч. Компания, город, зарплата, уровень и навыки разбираются из структурированного описания. Вакансии из России без подтверждённой доступности для Казахстана отсекаются фильтром |
+| **[Хабр Карьера](https://career.habr.com)** | Официальный RSS `/vacancies/rss` | Астана (`city_id=682`), Алматы (`680`), Python, ML, Data Science, Data Analyst и Data Engineer | Раз в 3 ч. Компания, город, зарплата, уровень и навыки разбираются из структурированного описания. Вакансии из России без подтверждённой доступности для Казахстана отсекаются фильтром |
 
 ### LinkedIn и HeadHunter
 

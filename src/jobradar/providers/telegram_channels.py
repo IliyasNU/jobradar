@@ -70,18 +70,29 @@ def _marked_id(entity: Any) -> int:
 
 def pick_title(lines: list[str]) -> str | None:
     """Choose the line that names the role, preferring explicit labels over prose."""
-    for line in lines[:20]:
+
+    def with_level(index: int, role: str) -> str:
+        if index and re.fullmatch(
+            r"(?:intern(?:ship)?|trainee|стаж[её]р|стажировка|junior|младший)[: ]*",
+            lines[index - 1],
+            re.I,
+        ):
+            return f"{lines[index - 1]} {role}"
+        return role
+
+    for index, line in enumerate(lines[:20]):
         labelled = LABELLED_ROLE.match(line)
         # A concrete job title outweighs incidental mentions of a developer in benefits.
         if labelled and re.match(r"^\W*(?:должность|job title)\b", line, re.I):
-            return labelled.group(1).strip()
+            return with_level(index, labelled.group(1).strip())
         if labelled and (ROLE.search(labelled.group(1)) or is_target_data_role(labelled.group(1))):
-            return labelled.group(1).strip()
+            return with_level(index, labelled.group(1).strip())
     candidates = [line for line in lines[:30] if ROLE.search(line) or is_target_data_role(line)]
     if not candidates:
         return None
     concise = [line for line in candidates if len(line) <= 120 and not INTRO.match(line)]
-    return (concise or candidates)[0]
+    chosen = (concise or candidates)[0]
+    return with_level(lines.index(chosen), chosen)
 
 
 def normalize_channel_post(message: Any) -> NormalizedVacancy | None:

@@ -37,8 +37,25 @@ def is_data_analyst_role(title: str) -> bool:
         re.I,
     ):
         return False
-    return bool(re.search(r"\bdata\s+analyst\b|аналитик\w*\s+данных", title, re.I))
+    return bool(
+        re.search(
+            r"\b(?:data|bi)[ -]+analyst\b|аналитик\w*\s+данных|\bbi[- ]аналитик\w*|"
+            r"\bdata analytics (?:intern(?:ship)?|trainee|graduate)\b|"
+            r"\b(?:intern(?:ship)?|trainee|graduate)\s*[-–—:,]?\s*(?:in )?data analytics\b|"
+            r"стаж(?:[её]р|ировк\w*) (?:по )?анализу данных",
+            title,
+            re.I,
+        )
+    )
+
+
+def is_data_engineering_role(title: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:data|analytics)[ -]engineer(?:ing)?\b|инженер (?:по )?данны[хм]", title, re.I
+        )
+    )
 
 
 def is_target_data_role(title: str) -> bool:
-    return is_ai_data_role(title) or is_data_analyst_role(title)
+    return is_ai_data_role(title) or is_data_analyst_role(title) or is_data_engineering_role(title)
